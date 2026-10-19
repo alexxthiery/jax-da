@@ -71,6 +71,25 @@ def test_lorenz96_documented_settings():
     np.testing.assert_allclose(cov(ssm.observation.noise), np.eye(40))
 
 
+@pytest.mark.parametrize("interval, substeps", [(0.05, 4), (0.1, 8), (0.2, 16)])
+def test_lorenz96_longer_intervals_keep_the_requested_integration_step(interval, substeps):
+    from scipy.integrate import solve_ivp
+
+    model = problems.lorenz96(dim=8, obs_every=4, dt=interval, substeps=substeps, n_spinup=0)
+    assert (model.transition.map.dt, model.transition.map.substeps) == (interval, substeps)
+    assert model.transition.map.dt / model.transition.map.substeps == pytest.approx(0.0125)
+    assert model.observation.map.indices == (0, 4)
+    state = np.array([1.3, -0.7, 2.1, 0.4, -1.1, 0.9, 1.7, -0.2])
+
+    def reference_rhs(time, values):
+        return np.array([(values[(index + 1) % 8] - values[(index - 2) % 8]) * values[(index - 1) % 8]
+                         - values[index] + 8.0 for index in range(8)])
+
+    reference = solve_ivp(reference_rhs, (0.0, interval), state, method="DOP853", rtol=1e-12, atol=1e-13)
+    assert reference.success
+    np.testing.assert_allclose(model.mean_transition(jnp.asarray(state)), reference.y[:, -1], atol=2e-7, rtol=0)
+
+
 def test_two_scale_documented_settings():
     # Wilks (2005): K = 8, J = 32, F = 20, h = 1, c = b = 10; the slow block is observed.
     ssm = problems.lorenz96_two_scale(n_spinup=10)

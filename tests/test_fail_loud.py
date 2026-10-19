@@ -81,6 +81,9 @@ CALLS = {
 }
 
 PRESETS = {
+    "lorenz96 substeps 0": (lambda: jd.problems.lorenz96(substeps=0), "substeps.*positive integer"),
+    "lorenz96 fractional substeps": (lambda: jd.problems.lorenz96(substeps=1.5), "substeps.*positive integer"),
+    "lorenz96 boolean substeps": (lambda: jd.problems.lorenz96(substeps=True), "substeps.*positive integer"),
     "linear_gaussian_full obs_dim 0": (lambda: jd.problems.linear_gaussian_full(obs_dim=0), "obs_dim"),
     "stochastic_volatility beta 0": (lambda: jd.problems.stochastic_volatility(beta=0.0), "beta"),
     "stochastic_volatility sigma negative": (lambda: jd.problems.stochastic_volatility(sigma=-0.1), "sigma"),
@@ -112,6 +115,32 @@ def test_invalid_preset_argument_raises(name):
     build, message = PRESETS[name]
     with pytest.raises(ValueError, match=message):
         build()
+
+
+@pytest.mark.parametrize("options, message", [
+    ({"phi": 1.0}, "phi.*scalar.*< 1"),
+    ({"phi": -1.0}, "phi.*scalar.*< 1"),
+    ({"phi": np.nan}, "phi.*scalar.*< 1"),
+    ({"phi": np.inf}, "phi.*scalar.*< 1"),
+    ({"phi": np.array([0.9])}, "phi.*scalar"),
+    ({"model_error_std": 0.0}, "model_error_std.*positive"),
+    ({"model_error_std": -0.1}, "model_error_std.*positive"),
+    ({"model_error_std": np.nan}, "model_error_std.*finite"),
+    ({"model_error_std": np.array([0.5])}, "model_error_std.*scalar"),
+    ({"obs_std": 0.0}, "obs_std.*positive"),
+    ({"obs_std": np.inf}, "obs_std.*finite"),
+    ({"obs_std": np.array([0.1])}, "obs_std.*scalar"),
+])
+def test_invalid_quadratic_observation_parameters(options, message):
+    with pytest.raises(ValueError, match=message):
+        jd.problems.quadratic_observation(**options)
+
+
+@pytest.mark.parametrize("parameter", ["phi", "model_error_std", "obs_std"])
+@pytest.mark.parametrize("value", [0.2 + 0.1j, "0.2", True, None])
+def test_quadratic_parameters_must_be_real_scalars(parameter, value):
+    with pytest.raises(ValueError, match=f"{parameter}.*real scalar"):
+        jd.problems.quadratic_observation(**{parameter: value})
 
 
 def test_valid_models_still_work_under_jit_vmap_and_rebuilds():

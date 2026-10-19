@@ -1,4 +1,4 @@
-"""Named benchmark models with settings from the literature.
+"""Named benchmark models with documented reference or diagnostic settings.
 
 Each function returns a ``StateSpaceModel``. Keyword arguments override the
 defaults, so a preset is a starting point rather than a fixed configuration.
@@ -14,6 +14,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from jax_da._validation import check_positive, is_concrete, is_numeric
 from jax_da.conditional import Additive, Multiplicative, Poisson
 from jax_da.dynamics.kolmogorov import KolmogorovFlow
 from jax_da.dynamics.ks import KuramotoSivashinsky
@@ -23,7 +24,7 @@ from jax_da.dynamics.lorenz96_two_scale import Lorenz96TwoScale
 from jax_da.dynamics.tanh_squared import TanhSquared
 from jax_da.geometry import Ring, Torus2D
 from jax_da.laws import Embedded, Gaussian, PointMass
-from jax_da.maps import Linear, Selector
+from jax_da.maps import Function, Linear, Selector
 from jax_da.ssm import StateSpaceModel
 
 
@@ -264,12 +265,16 @@ def lorenz63(dt: float = 0.25, obs_std: float = 2 ** 0.5, initial_std: float = 1
 
 def lorenz96(dim: int = 40, obs_every: int = 1, dt: float = 0.05, forcing: float = 8.0, obs_std: float = 1.0,
              initial_std: float = 1.0, model_error_std: float = 0.0, n_spinup: int = 1000,
-             attractor_seed: int = 0) -> StateSpaceModel:
+             attractor_seed: int = 0, *, substeps: int = 4) -> StateSpaceModel:
     """Lorenz-96 with ``D = 40``, ``F = 8``, ``dt = 0.05``, every component observed with ``R = I`` (Sakov and Oke 2008).
 
     ``obs_every=2`` or ``4`` gives the sparse-network variants used in localization studies.
+    ``substeps`` sets the RK4 steps per observation interval. When increasing
+    ``dt``, increase it proportionally to keep the integration step unchanged.
     """
-    dynamics = Lorenz96(dim=dim, dt=dt, forcing=forcing)
+    if isinstance(substeps, bool) or not isinstance(substeps, (int, np.integer)) or substeps < 1:
+        raise ValueError(f"substeps must be a positive integer, got {substeps!r}")
+    dynamics = Lorenz96(dim=dim, dt=dt, forcing=forcing, substeps=substeps)
     return _chaotic(dynamics, Selector.every(dim, obs_every), obs_std, initial_std, model_error_std,
                     n_spinup, attractor_seed)
 
@@ -310,6 +315,46 @@ def kolmogorov(resolution: int = 64, obs_per_side: int = 8, dt: float = 0.2, obs
     indices = tuple(i * resolution + j for i in side for j in side)
     return _chaotic(dynamics, Selector(dynamics.dim, indices), obs_std, initial_std, model_error_std,
                     n_spinup, attractor_seed)
+
+
+def quadratic_observation(phi: float = 0.9, model_error_std: float = 0.5,
+                          obs_std: float = 0.1) -> StateSpaceModel:
+    """Stationary scalar AR(1) observed through its square, a sign-ambiguous diagnostic.
+
+    ``x_t = phi * x_{t-1} + eta_t``, ``y_t = x_t**2 + eps_t``, with independent
+    zero-mean Gaussian noises of std ``model_error_std`` and ``obs_std``.
+    The initial law has variance ``model_error_std**2 / (1 - phi**2)``.
+    A symmetric prior has zero covariance with its square even when the
+    observation changes its variance or creates two posterior modes.
+
+    Args:
+        phi: Scalar AR coefficient with absolute value less than one.
+        model_error_std: Positive finite scalar transition-noise std.
+        obs_std: Positive finite scalar observation-noise std.
+
+    Returns:
+        A ``StateSpaceModel`` with state and observation shape ``(..., 1)``
+        and a nonlinear Gaussian likelihood.
+
+    Raises:
+        ValueError: If parameters are not real scalars, ``abs(phi) >= 1``,
+            or a noise standard deviation is not positive and finite.
+    """
+    for name, value in (("phi", phi), ("model_error_std", model_error_std), ("obs_std", obs_std)):
+        if not is_numeric(value) or np.ndim(value) != 0:
+            raise ValueError(f"{name} must be a real scalar, got {value}")
+        parameter_dtype = value.dtype if hasattr(value, "dtype") else np.asarray(value).dtype
+        if np.dtype(parameter_dtype).kind not in "iuf":
+            raise ValueError(f"{name} must be a real scalar, got {value}")
+    if is_concrete(phi) and not abs(phi) < 1:
+        raise ValueError(f"phi must be a finite scalar with |phi| < 1, got {phi}")
+    for name, value in (("model_error_std", model_error_std), ("obs_std", obs_std)):
+        check_positive(value, name)
+    return StateSpaceModel(
+        initial=Gaussian.isotropic(1, model_error_std / jnp.sqrt(1 - phi ** 2)),
+        transition=Additive(Linear(jnp.asarray([[phi]])), Gaussian.isotropic(1, model_error_std)),
+        observation=Additive(Function(jnp.square, 1, 1), Gaussian.isotropic(1, obs_std)),
+    )
 
 
 def stochastic_volatility(dim: int = 1, phi: float = 0.98, sigma: float = 0.15, beta: float = 0.8,
