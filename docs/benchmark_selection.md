@@ -23,14 +23,15 @@ Existing [stochastic-volatility and Poisson presets](problems.md) also supply no
 ## Low-cost order of work
 
 1. Retain a linear-Gaussian problem with the exact Kalman oracle as a correctness and calibration control.
-2. Use quadratic observations to test nonlinear conditioning against resolved scalar posteriors before changing a neural architecture.
-3. Add a low-dimensional Gaussian-mixture conditioning reference to isolate prior shape from likelihood nonlinearity.
-   The [GaussianMixture law](laws.md) already exists; a dedicated mixture-conditioning oracle is a proposed next contribution, not an implemented feature.
-   Compare a Gaussian prior with a mixture having the same mean and covariance, under the same linear-Gaussian likelihood.
-   Their Kalman gains agree, while their exact posterior distributions can differ; this directly tests whether learned member summaries use information beyond those moments.
-4. Screen the Lorenz-96 settings below using classical baselines first, then compare neural architectures on at most two selected settings.
+2. Screen the Lorenz-96 settings below using classical baselines first, then compare neural architectures on at most two selected settings.
    Start with one seed to check timing, integrator accuracy and numerical failures; use three paired seeds for the architecture screening.
    A one-seed timing pilot is not evidence of a skill advantage.
+3. Isolate one learned-model component and include an ordinary-network capacity control; separate architecture from output-head, loss and supervision changes.
+   Start with one informative setting and add reference-setting or low-data fits only when the first comparison warrants them.
+4. Use quadratic observations or known Gaussian-mixture priors only when a specific low-dimensional correctness question needs a resolved posterior.
+   Such synthetic priors do not introduce mixture fitting into the assimilation method and are not prerequisites for spatial architecture studies.
+   The [GaussianMixture law](laws.md) exists, but no dedicated mixture-conditioning oracle is implemented or required by this sequence.
+   Matching a Gaussian and a mixture's mean/covariance can expose differences in their exact posteriors, but equal Kalman gains do not imply identical updated ensembles or establish a need for learned pooling.
 5. Test larger rings and contiguous sensor gaps only after a useful architecture contrast appears.
    Keep local sensor density and observation-noise conventions explicit; a larger dimension is not automatically a harder local update.
 
