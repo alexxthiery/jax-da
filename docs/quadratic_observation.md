@@ -80,7 +80,5 @@ After assimilating earlier observations, use the resulting predictive distributi
 A full filtering reference requires propagation and normalization at every step and is not supplied here.
 The [Kalman oracle](kalman_oracle.md) does not apply to this nonlinear observation model.
 
-When learning a noise scale, differentiate that scalar and replace it in the law inside the objective.
-The existing positive-scale validation can reject a whole-model gradient pytree, whose scale derivatives need not be positive.
 The tests check state gradients and scalar-scale gradients against their analytic formulas.
-Construction also supports traced scalar parameters under `jit`, `vmap` and scalar differentiation; parameter-value checks apply when values are concrete, as elsewhere in the package.
+Its parameters can be learned like those of any preset, by differentiating either the preset's arguments or the whole model ([parameter learning](parameter_learning.md)).

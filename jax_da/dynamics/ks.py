@@ -2,7 +2,7 @@
 
 import jax
 import jax.numpy as jnp
-from flax import struct
+from jax_da import struct
 from jax import Array
 
 from jax_da._validation import check_event_shape

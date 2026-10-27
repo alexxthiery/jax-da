@@ -1,7 +1,7 @@
 # Presets
 
 Functions in `jax_da.problems` returning a `StateSpaceModel` with documented settings from the literature or a stated diagnostic construction.
-Keyword arguments override any default.
+Keyword arguments override any default; continuous ones are differentiable ([parameter_learning.md](parameter_learning.md)).
 Chaotic presets spin up from `attractor_seed` to a point on the attractor and draw $x_0$ around it with std `initial_std` (a `PointMass` when it is 0); the same arguments always give the same model.
 
 | Preset | Model | Observations | Basis |
@@ -21,7 +21,7 @@ Chaotic presets spin up from `attractor_seed` to a point on the attractor and dr
 
 `kuramoto_sivashinsky` and `kolmogorov` need the `pde` extra; their spin-up takes seconds.
 `lorenz96(..., substeps=4)` exposes the RK4 steps per interval; increase `substeps` with `dt` to preserve the integration step in a forecast-gap study.
-See [benchmark selection](benchmark_selection.md) for the observation-frequency, noise and burn-in conventions that affect such a comparison.
+See [benchmark selection](benchmark_selection.md) for the observation-frequency, noise and spin-up conventions that affect such a comparison.
 
 `linear_gaussian_full(state_dim, obs_dim, spectral_radius, model_error_std, obs_std, initial_std, seed)` draws its matrices from `numpy.random.default_rng(seed)`, so it is identical across JAX versions and devices:
 $A$ is a Gaussian matrix rescaled to `spectral_radius`; $H$ is Gaussian with entry variance $1/D$; each of $Q$, $R$, $P_0$ is $G G^\top / d + I$ rescaled to the requested mean variance, which is correlated and well conditioned.

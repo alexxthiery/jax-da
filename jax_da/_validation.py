@@ -5,10 +5,10 @@ Policy (see docs/design.md):
 - shapes are always checked, including under ``jit`` (shapes are static);
 - values (positivity, finiteness, symmetry, integer counts) are checked when
   concrete, that is outside ``jit``; inside ``jit`` they cannot be inspected;
-- ``__post_init__`` also runs when JAX rebuilds a pytree, with placeholder
-  leaves (``object()``, ``None``, or tuples from ``tree.map(jnp.shape, ...)``)
-  or with batched leaves of shape ``(..., dim)``; checks skip placeholders and
-  read dimensions from trailing axes, so rebuilds and batching keep working.
+- checks run in ``__post_init__``, which runs on construction only: JAX rebuilds
+  (gradients, optimizer states, batched leaves) skip it (``jax_da.struct``);
+- dimensions are read from trailing axes, so an object constructed inside
+  ``vmap`` and returned batched keeps its dimensions.
 """
 
 import jax
@@ -43,15 +43,13 @@ def check_event_shape(x: jax.Array, event_shape: tuple[int, ...], name: str = "x
 
 
 def is_numeric(value) -> bool:
-    """A number or array (concrete or traced), as opposed to a pytree placeholder."""
+    """A number or array, concrete or traced."""
     return isinstance(value, _NUMERIC)
 
 
 def is_concrete(value) -> bool:
     """A number or array whose values Python can inspect: numeric and not a JAX tracer.
 
-    Placeholders that JAX puts in rebuilt pytrees (``object()``, ``None``,
-    tuples) are not numeric and return False, so value checks skip them.
     Plain Python ints are concrete: ``StudentT(3, df=-1)`` must raise.
     """
     return is_numeric(value) and not isinstance(value, jax.core.Tracer)
@@ -71,17 +69,21 @@ def check_positive(value, name: str) -> None:
             raise ValueError(f"{name} must be positive and finite, got {value}")
 
 
+def check_positive_int(value, name: str) -> None:
+    """Raise unless ``value`` is a positive integer: a size, a lag, or a loop count (``bool`` excluded)."""
+    if isinstance(value, bool) or not isinstance(value, (int, np.integer)) or value < 1:
+        raise ValueError(f"{name} must be a positive integer, got {value!r}")
+
+
 def per_component(obj, name: str, dim: int) -> None:
     """Normalize the parameter ``obj.<name>`` to shape ``(..., dim)`` and check its shape.
 
     A scalar is broadcast to ``(dim,)``, so a law's ``loc`` or ``scale`` always
     has the state's trailing shape; anything else must end in ``dim``. A
     length-1 vector for ``dim > 1`` is rejected rather than silently broadcast.
-    Call it from ``__post_init__`` of a ``flax.struct.dataclass``.
+    Call it from ``__post_init__`` of a ``jax_da.struct.dataclass``.
     """
     value = getattr(obj, name)
-    if not is_numeric(value):
-        return
     shape = np.shape(value)
     if shape == ():
         object.__setattr__(obj, name, jnp.broadcast_to(jnp.asarray(value, dtype=float), (dim,)))
@@ -97,17 +99,3 @@ def require_map(value, role: str) -> None:
         raise ValueError(f"{role} must be a map with in_dim, dim, and __call__; wrap a plain "
                          f"function with jd.Function(fn, in_dim, dim)")
 
-
-def placeholder_dims(*objects) -> bool:
-    """True when the ``dim``/``in_dim`` of these objects cannot be read.
-
-    That happens only when JAX rebuilds a pytree with placeholder leaves in
-    place of arrays; the object was validated when first built from real
-    values, so ``__post_init__`` dimension checks skip the rebuild.
-    """
-    try:
-        for obj in objects:
-            obj.dim, getattr(obj, "in_dim", None)
-    except (AttributeError, TypeError, IndexError):
-        return True
-    return False

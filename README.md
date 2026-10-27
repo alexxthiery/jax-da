@@ -104,7 +104,7 @@ Linear dynamics are `Linear`, and any JAX function is `Function` ([docs/function
 
 `jax_da.problems` returns ready-made models with documented settings: `linear_gaussian`, `linear_gaussian_full` (dense $A$ and $H$, full $Q$, $R$, $P_0$), `advection_diffusion` (high-dimensional, spatially structured, exact; [docs/advection_diffusion.md](docs/advection_diffusion.md)), `quadratic_observation` (a constructed sign-ambiguity diagnostic; [docs/quadratic_observation.md](docs/quadratic_observation.md)), `stochastic_volatility` and `nonlinear_poisson` (non-additive observations, for particle methods), `integrated_random_walk` (position observed, noise on a high derivative), `lorenz63`, `lorenz96`, `lorenz96_two_scale`, `kuramoto_sivashinsky`, `kolmogorov`.
 See [docs/problems.md](docs/problems.md).
-The [benchmark-selection guide](docs/benchmark_selection.md) explains harder forecast gaps, sparse sensors and nonlinear likelihood tests, including integration and burn-in controls.
+The [benchmark-selection guide](docs/benchmark_selection.md) explains harder forecast gaps, sparse sensors and nonlinear likelihood tests, including integration and spin-up controls.
 
 `jd.delayed(ssm, L)` turns any model into its delayed-observation version ($y_t$ observes $x_{t-L}$), and `Embedded` puts noise on a subspace; together with `integrated_random_walk` and the `forcing_mask` option of `advection_diffusion` they build models where observations see only noise injected several steps earlier, a known failure mode of particle methods ([docs/partial_noise.md](docs/partial_noise.md)).
 
@@ -117,6 +117,11 @@ See [docs/metrics.md](docs/metrics.md).
 
 `KalmanOracle.from_ssm(ssm)` gives exact filtering and smoothing distributions and the log-evidence of a linear-Gaussian model.
 See [docs/kalman_oracle.md](docs/kalman_oracle.md).
+
+## Parameter learning
+
+Models are differentiable in their continuous parameters under `jit`: differentiate a loss with respect to a preset's arguments, or with respect to the whole model as a pytree, which optimizers such as `optax` take directly.
+See [docs/parameter_learning.md](docs/parameter_learning.md) for a maximum-likelihood example and the few static exceptions.
 
 ## Design
 

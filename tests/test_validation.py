@@ -24,7 +24,7 @@ def test_shape_check_runs_under_jit():
         f(jnp.ones(2))
 
 
-def test_is_concrete_false_for_tracers_and_placeholders():
+def test_is_concrete_false_for_tracers_and_non_numeric_values():
     assert is_concrete(1.0) and is_concrete(jnp.ones(2))
     assert not is_concrete(object())
     jax.jit(lambda x: (assert_false(is_concrete(x)), x)[1])(1.0)

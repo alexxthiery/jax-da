@@ -5,7 +5,7 @@ means, so localized methods can compute distances without knowing the model.
 """
 
 import numpy as np
-from flax import struct
+from jax_da import struct
 
 
 def _targets(dim: int, indices) -> np.ndarray:

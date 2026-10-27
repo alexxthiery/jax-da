@@ -6,6 +6,12 @@ Chaotic presets spin up from ``attractor_seed`` to a point on the attractor;
 ``x_0`` is that point plus Gaussian noise of std ``initial_std`` (a ``PointMass``
 when ``initial_std`` is 0).
 The same arguments always give the same model.
+
+Continuous parameters (noise stds, coefficients, physical constants) are built
+with ``jax.numpy``, so ``jax.grad`` and ``jax.jit`` can trace them: build the
+model inside a loss and differentiate with respect to the parameter. Structural
+arguments (sizes, ``obs_every``, ``order``, seeds, ``n_spinup``, ``substeps``) are
+static Python values. Exceptions are noted per preset.
 """
 
 import math
@@ -14,7 +20,9 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from jax_da._validation import check_positive, is_concrete, is_numeric
+from jax import Array
+
+from jax_da._validation import check_positive, check_positive_int, is_concrete, is_numeric
 from jax_da.conditional import Additive, Multiplicative, Poisson
 from jax_da.dynamics.kolmogorov import KolmogorovFlow
 from jax_da.dynamics.ks import KuramotoSivashinsky
@@ -33,12 +41,18 @@ def _attractor_point(dynamics, n_spinup: int, attractor_seed: int):
     return jax.jit(dynamics.spinup, static_argnums=1)(x, n_spinup)
 
 
+def _is_zero(value) -> bool:
+    """A concrete zero. The model's structure (noise or none) cannot depend on a traced value,
+    so a traced std always keeps its noise term."""
+    return is_concrete(value) and value == 0
+
+
 def _chaotic(dynamics, obs_operator, obs_std, initial_std, model_error_std, n_spinup, attractor_seed):
     D = dynamics.dim
     x_star = _attractor_point(dynamics, n_spinup, attractor_seed)
     return StateSpaceModel(
-        initial=Gaussian.isotropic(D, initial_std, loc=x_star) if initial_std else PointMass(x_star),
-        transition=Additive(dynamics, Gaussian.isotropic(D, model_error_std) if model_error_std else None),
+        initial=PointMass(x_star) if _is_zero(initial_std) else Gaussian.isotropic(D, initial_std, loc=x_star),
+        transition=Additive(dynamics, None if _is_zero(model_error_std) else Gaussian.isotropic(D, model_error_std)),
         observation=Additive(obs_operator, Gaussian.isotropic(obs_operator.dim, obs_std)),
         geometry=dynamics.geometry,
     )
@@ -55,15 +69,15 @@ def linear_gaussian(dim: int = 4, obs_every: int = 2, obs_std: float = 0.5, mode
     )
 
 
-def _random_covariance(rng: np.random.Generator, dim: int, std: float) -> np.ndarray:
-    """Correlated SPD matrix ``G G^T / dim + I`` rescaled so its mean variance is ``std**2``.
+def _random_covariance(rng: np.random.Generator, dim: int) -> np.ndarray:
+    """Correlated SPD matrix ``G G^T / dim + I`` rescaled so its mean variance is 1.
 
     The identity term keeps the condition number moderate (eigenvalues of the
     unscaled matrix lie in ``[1, (1 + 1)^2 + 1]`` asymptotically).
     """
     g = rng.standard_normal((dim, dim))
     cov = g @ g.T / dim + np.eye(dim)
-    return cov * (std ** 2 / np.mean(np.diag(cov)))
+    return cov / np.mean(np.diag(cov))
 
 
 def linear_gaussian_full(state_dim: int = 6, obs_dim: int = 3, spectral_radius: float = 0.95,
@@ -76,40 +90,42 @@ def linear_gaussian_full(state_dim: int = 6, obs_dim: int = 3, spectral_radius: 
     ``A`` is a Gaussian matrix rescaled to ``spectral_radius``; ``H`` is Gaussian
     with entries of variance ``1 / state_dim``; ``Q``, ``R``, ``P0`` are correlated
     SPD matrices with mean variance ``model_error_std**2``, ``obs_std**2``, and
-    ``initial_std**2``. Matrices come from ``numpy.random.default_rng(seed)``, so
-    the model is identical across JAX versions and devices. Exact answers via
-    ``KalmanOracle``.
+    ``initial_std**2``. The random matrices come from ``numpy.random.default_rng(seed)``
+    at unit scale, so the model is identical across JAX versions and devices; the
+    scalar parameters then rescale them in ``jax.numpy``. Exact answers via ``KalmanOracle``.
     """
     if state_dim < 1 or obs_dim < 1:
         raise ValueError(f"state_dim and obs_dim must be positive, got {state_dim} and {obs_dim}")
     rng = np.random.default_rng(seed)
     a = rng.standard_normal((state_dim, state_dim))
-    a *= spectral_radius / np.max(np.abs(np.linalg.eigvals(a)))
+    a /= np.max(np.abs(np.linalg.eigvals(a)))  # spectral radius 1
     h = rng.standard_normal((obs_dim, state_dim)) / np.sqrt(state_dim)
-    q = _random_covariance(rng, state_dim, model_error_std)
-    r = _random_covariance(rng, obs_dim, obs_std)
-    p0 = _random_covariance(rng, state_dim, initial_std)
+    q = _random_covariance(rng, state_dim)
+    r = _random_covariance(rng, obs_dim)
+    p0 = _random_covariance(rng, state_dim)
     return StateSpaceModel(
-        initial=Gaussian.full(jnp.asarray(p0)),
-        transition=Additive(Linear(jnp.asarray(a)), Gaussian.full(jnp.asarray(q))),
-        observation=Additive(Linear(jnp.asarray(h)), Gaussian.full(jnp.asarray(r))),
+        initial=Gaussian.full(initial_std ** 2 * jnp.asarray(p0)),
+        transition=Additive(Linear(spectral_radius * jnp.asarray(a)), Gaussian.full(model_error_std ** 2 * jnp.asarray(q))),
+        observation=Additive(Linear(jnp.asarray(h)), Gaussian.full(obs_std ** 2 * jnp.asarray(r))),
     )
 
 
-def _fourier_operator(multiplier: np.ndarray) -> np.ndarray:
+def _fourier_operator(multiplier: Array) -> Array:
     """Dense real matrix of the map ``x -> ifftn(multiplier * fftn(x))`` on a periodic grid.
 
-    ``multiplier`` has the grid shape and must be Hermitian, ``m(-k) = conj(m(k))``,
-    so the map is real. Column ``j`` is the image of the ``j``-th row-major basis field.
+    The map is a circular convolution with ``kernel = ifftn(multiplier)``, so entry
+    ``(i, j)`` (row-major flat indices) is ``kernel[(i - j) mod grid_shape]``: one inverse
+    FFT and a static gather. ``multiplier`` must be Hermitian, ``m(-k) = conj(m(k))``,
+    so the kernel is real.
     """
     shape = multiplier.shape
-    dim = int(np.prod(shape))
-    axes = tuple(range(1, len(shape) + 1))
-    basis = np.eye(dim).reshape((dim,) + shape)
-    images = np.fft.ifftn(multiplier * np.fft.fftn(basis, axes=axes), axes=axes)
-    if np.abs(images.imag).max() > 1e-10 * np.abs(images.real).max():
+    kernel = jnp.fft.ifftn(multiplier)
+    tol = 1e3 * np.finfo(kernel.real.dtype).eps  # FFT round-off, float32 or float64
+    if is_concrete(kernel) and np.abs(np.imag(kernel)).max() > tol * np.abs(np.real(kernel)).max():
         raise ValueError("Fourier multiplier is not Hermitian; the operator would be complex")
-    return images.real.reshape(dim, dim).T
+    coords = np.indices(shape).reshape(len(shape), -1)  # grid coordinates of each flat cell
+    offsets = tuple(np.subtract.outer(c, c) % n for c, n in zip(coords, shape))
+    return jnp.real(kernel)[offsets]
 
 
 def _stationary_covariance(A: np.ndarray, Q: np.ndarray, tol: float = 1e-13) -> np.ndarray:
@@ -159,7 +175,8 @@ def advection_diffusion(grid_shape: tuple[int, ...] = (256,), dt: float = 1.0, v
     is the same correlated noise restricted to the masked cells and zero elsewhere (an
     ``Embedded`` law), so noise injected upstream reaches downstream sensors only after
     the advection travel time. The stationary covariance is then computed by summing
-    ``A^k Q A^kT`` (doubling), since it is no longer translation invariant.
+    ``A^k Q A^kT`` (doubling), since it is no longer translation invariant. That path
+    uses NumPy, so with a mask only ``obs_std`` can be a traced (differentiable) value.
 
     Args:
         grid_shape: ``(n,)`` for a ring or ``(height, width)`` for a torus.
@@ -172,45 +189,49 @@ def advection_diffusion(grid_shape: tuple[int, ...] = (256,), dt: float = 1.0, v
     shape = tuple(int(n) for n in grid_shape)
     if len(shape) not in (1, 2):
         raise ValueError(f"grid_shape must be (n,) or (height, width), got {grid_shape}")
-    if damping <= 0:
+    if is_concrete(damping) and not damping > 0:
         raise ValueError(f"damping must be positive for a stationary climatology, got {damping}")
-    if obs_every < 1:
-        raise ValueError(f"obs_every must be a positive integer, got {obs_every}")
-    velocity = np.broadcast_to(np.asarray(velocity, dtype=float), (len(shape),))
-    k = np.meshgrid(*[2 * np.pi * np.fft.fftfreq(n) for n in shape], indexing="ij")
+    check_positive_int(obs_every, "obs_every")
+    velocity = jnp.broadcast_to(jnp.asarray(velocity, dtype=float), (len(shape),))
+    k = np.meshgrid(*[2 * np.pi * np.fft.fftfreq(n) for n in shape], indexing="ij")  # static wavenumbers
     k_squared = sum(ki ** 2 for ki in k)
     # Translation by c dt along each axis. On the grid the Nyquist mode cos(pi i) has no sine
     # partner, so translation acts on it as the real factor cos(pi c dt): exact for whole-cell shifts.
-    translation = np.ones(shape, dtype=complex)
+    translation = 1.0
     for c, ki in zip(velocity, k):
         nyquist = np.isclose(np.abs(ki), np.pi)
-        translation *= np.where(nyquist, np.cos(c * ki * dt), np.exp(-1j * c * ki * dt))
-    a = np.exp(-(diffusivity * k_squared + damping) * dt) * translation
-    q = np.exp(-0.5 * k_squared * noise_length ** 2)
+        translation = translation * jnp.where(nyquist, jnp.cos(c * ki * dt), jnp.exp(-1j * c * ki * dt))
+    a = jnp.exp(-(diffusivity * k_squared + damping) * dt) * translation
+    q = jnp.exp(-0.5 * k_squared * noise_length ** 2)
     q = model_error_std ** 2 * ((1 - nugget) * q / q.mean() + nugget)  # spectrum mean = marginal variance
-    sigma = q / (1 - np.abs(a) ** 2)
+    sigma = q / (1 - jnp.abs(a) ** 2)
 
     dim = int(np.prod(shape))
     A, Q = _fourier_operator(a), _fourier_operator(q)
-    noise, initial = Gaussian.full(jnp.asarray(Q)), Gaussian.full(jnp.asarray(_fourier_operator(sigma)))
-    if forcing_mask is not None:
+    Q = 0.5 * (Q + Q.T)  # symmetric in exact arithmetic; remove FFT round-off (visible in float32)
+    if forcing_mask is None:
+        Sigma = _fourier_operator(sigma)
+        noise, initial = Gaussian.full(Q), Gaussian.full(0.5 * (Sigma + Sigma.T))
+    else:
         mask = np.asarray(forcing_mask)
         if mask.shape != shape or mask.dtype != bool or not mask.any():
             raise ValueError(f"forcing_mask must be a boolean array of shape {shape} with at least one True cell")
         forced = np.flatnonzero(mask)  # row-major flat indices
         embed, Q_forced = np.eye(dim)[:, forced], Q[np.ix_(forced, forced)]
-        noise = Embedded(Gaussian.full(jnp.asarray(Q_forced)), jnp.asarray(embed))
+        noise = Embedded(Gaussian.full(Q_forced), jnp.asarray(embed))
         # With diffusion, cells far downstream of the forcing receive only heavily damped
         # high-wavenumber content, so the stationary covariance is singular to machine
-        # precision. Keep it exactly as a low-rank law instead of regularizing it.
-        initial = _low_rank_gaussian(_stationary_covariance(A, embed @ Q_forced @ embed.T))
+        # precision. Keep it exactly as a low-rank law instead of regularizing it. Its rank
+        # depends on the parameter values, so this path is NumPy and cannot be traced.
+        A64, Q64 = np.asarray(A, dtype=np.float64), np.asarray(Q_forced, dtype=np.float64)
+        initial = _low_rank_gaussian(_stationary_covariance(A64, embed @ Q64 @ embed.T))
     layout = Ring(shape[0]) if len(shape) == 1 else Torus2D(*shape)
     observed = np.zeros(shape, dtype=bool)
     observed[tuple(slice(0, None, obs_every) for _ in shape)] = True
     indices = tuple(int(i) for i in np.flatnonzero(observed))  # row-major flat indices
     return StateSpaceModel(
         initial=initial,
-        transition=Additive(Linear(jnp.asarray(A)), noise),
+        transition=Additive(Linear(A), noise),
         observation=Additive(Selector(dim, indices), Gaussian.isotropic(len(indices), obs_std)),
         geometry=layout,
     )
@@ -233,25 +254,26 @@ def integrated_random_walk(order: int = 2, dt: float = 1.0, noise_std: float = 1
     law), so ``H A^k G = 0`` exactly for ``k < order - 1``. Both are exact for
     ``KalmanOracle``.
     """
-    if not isinstance(order, int) or order < 1:
-        raise ValueError(f"order must be a positive integer, got {order!r}")
-    if not dt > 0:
-        raise ValueError(f"dt must be positive, got {dt}")
+    check_positive_int(order, "order")
+    check_positive(dt, "dt")
     if discretization not in ("exact", "euler"):
         raise ValueError(f"discretization must be 'exact' or 'euler', got {discretization!r}")
     n = order
+    dt = jnp.asarray(dt, dtype=float)
     if discretization == "exact":
-        A = np.array([[dt ** (j - i) / math.factorial(j - i) if j >= i else 0.0 for j in range(n)] for i in range(n)])
-        Q = np.array([[noise_std ** 2 * dt ** (2 * n - 1 - i - j)
-                       / (math.factorial(n - 1 - i) * math.factorial(n - 1 - j) * (2 * n - 1 - i - j))
-                       for j in range(n)] for i in range(n)])
-        noise = Gaussian.full(jnp.asarray(Q))
+        i, j = np.indices((n, n))  # static exponents and factorials; dt and noise_std stay traceable
+        factorial = np.array([math.factorial(m) for m in range(2 * n)], dtype=float)
+        power = np.maximum(j - i, 0)
+        A = jnp.where(j >= i, dt ** power / factorial[power], 0.0)
+        e = 2 * n - 1 - i - j
+        Q = noise_std ** 2 * dt ** e / (factorial[n - 1 - i] * factorial[n - 1 - j] * e)
+        noise = Gaussian.full(Q)
     else:
-        A = np.eye(n) + dt * np.diag(np.ones(n - 1), 1)
-        noise = Embedded(Gaussian.isotropic(1, noise_std * math.sqrt(dt)), jnp.asarray(np.eye(n)[:, -1:]))
+        A = jnp.eye(n) + dt * jnp.eye(n, k=1)
+        noise = Embedded(Gaussian.isotropic(1, noise_std * jnp.sqrt(dt)), jnp.asarray(np.eye(n)[:, -1:]))
     return StateSpaceModel(
         initial=Gaussian.isotropic(n, initial_std),
-        transition=Additive(Linear(jnp.asarray(A)), noise),
+        transition=Additive(Linear(A), noise),
         observation=Additive(Selector(n, (0,)), Gaussian.isotropic(1, obs_std)),
     )
 
@@ -272,8 +294,6 @@ def lorenz96(dim: int = 40, obs_every: int = 1, dt: float = 0.05, forcing: float
     ``substeps`` sets the RK4 steps per observation interval. When increasing
     ``dt``, increase it proportionally to keep the integration step unchanged.
     """
-    if isinstance(substeps, bool) or not isinstance(substeps, (int, np.integer)) or substeps < 1:
-        raise ValueError(f"substeps must be a positive integer, got {substeps!r}")
     dynamics = Lorenz96(dim=dim, dt=dt, forcing=forcing, substeps=substeps)
     return _chaotic(dynamics, Selector.every(dim, obs_every), obs_std, initial_std, model_error_std,
                     n_spinup, attractor_seed)
@@ -370,15 +390,15 @@ def stochastic_volatility(dim: int = 1, phi: float = 0.98, sigma: float = 0.15, 
     in Chib, Omori, and Asai 2009 and the SIXO benchmark). Defaults follow the
     flowsmc example.
     """
-    if not abs(phi) < 1:
+    if is_concrete(phi) and not abs(phi) < 1:
         raise ValueError(f"|phi| must be < 1 for a stationary initial law, got {phi}")
-    if not (sigma > 0 and beta > 0):
-        raise ValueError(f"sigma and beta must be positive, got sigma={sigma}, beta={beta}")
+    check_positive(sigma, "sigma")
+    check_positive(beta, "beta")
     eye = jnp.eye(dim)
     return StateSpaceModel(
-        initial=Gaussian.isotropic(dim, sigma / np.sqrt(1 - phi ** 2), loc=mu),
+        initial=Gaussian.isotropic(dim, sigma / jnp.sqrt(1 - phi ** 2), loc=mu),
         transition=Additive(Linear(phi * eye, offset=(1 - phi) * mu), Gaussian.isotropic(dim, sigma)),
-        observation=Multiplicative(Linear(0.5 * eye, offset=np.log(beta)), Gaussian.isotropic(dim, 1.0)),
+        observation=Multiplicative(Linear(0.5 * eye, offset=jnp.log(beta)), Gaussian.isotropic(dim, 1.0)),
     )
 
 

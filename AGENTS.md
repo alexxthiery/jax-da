@@ -8,7 +8,7 @@ Read in this order: this file, the [README](README.md) (interface table), `jax_d
 
 - **Package:** `jax_da` (import name), `jax-da` (distribution name)
 - **Python:** >=3.10
-- **Core deps:** JAX, Flax (`struct.dataclass`), NumPy; optional `pde` extra (Exponax) for KS and Kolmogorov
+- **Core deps:** JAX, NumPy; optional `pde` extra (Exponax) for KS and Kolmogorov
 - **Build:** hatchling
 - **License:** MIT
 
@@ -34,6 +34,7 @@ pip install -e '.[dev,pde]'
 jax_da/
   __init__.py           re-exports the public API
   protocols.py          Map, Law, ConditionalLaw, Geometry contracts
+  struct.py             pytree dataclass (validates on construction, never on JAX rebuilds)
   ssm.py                StateSpaceModel (initial, transition, observation, geometry), Trajectory
   maps.py               Linear (affine), Selector, Elementwise, Function
   laws.py               Gaussian, StudentT, Cauchy, Laplace, GaussianMixture, PointMass, Embedded, History
@@ -45,7 +46,7 @@ jax_da/
   oracles.py            KalmanOracle (affine linear-Gaussian)
   problems.py           presets
   transforms.py         delayed (any model to its delayed-observation version)
-  _validation.py        shape checks, placeholder-aware parameter checks
+  _validation.py        shape checks, concrete-value parameter checks
 docs/                   design.md plus one page per object
 examples/               algorithms written against the public API (not part of the package)
 tests/                  test_interface.py (every object) plus one file per module
@@ -57,9 +58,10 @@ The package never contains an assimilation algorithm; algorithms belong in `exam
 ## Code conventions
 
 - One object per file in `jax_da/dynamics/`; `jax_da/__init__.py` re-exports the public API.
-- Objects are `flax.struct.dataclass`. Numeric parameters are pytree children; sizes, modes, and `dt` loop counts are `struct.field(pytree_node=False)`.
+- Objects are `jax_da.struct.dataclass`. Numeric parameters are pytree children; sizes, modes, and `dt` loop counts are `struct.field(pytree_node=False)`.
 - Fail early and loud: every mistake raises `ValueError` with a message naming it; never return NaN or a plausible wrong answer. Shapes are checked always; values (`check_positive`, `check_finite`, symmetry, counts) when `is_concrete`, that is outside `jit`. Add each new check to `tests/test_fail_loud.py` with a `match=` on its message.
-- Validation in `__post_init__` must survive JAX rebuilds: skip non-numeric leaves (`is_numeric`), guard dimension checks with `placeholder_dims`, read dimensions from trailing axes (`shape[-1]`), and normalize per-component parameters with `per_component`.
+- Validation lives in `__post_init__`, which runs on construction only; JAX rebuilds (gradients, optimizer states) skip it. Read dimensions from trailing axes (`shape[-1]`) and normalize per-component parameters with `per_component`.
+- Write numerics in `jax.numpy` so continuous parameters stay differentiable under `jit`: no NumPy on a parameter, no Python `if` on a parameter value (guard value checks with `is_concrete`). NumPy is for static structure only (sizes, indices, seeded random matrices). Add each new continuous preset argument to `CASES` in `tests/test_parameter_learning.py`.
 - Every public method on states starts with `check_event_shape` (`jax_da/_validation.py`); never reshape or broadcast a malformed input.
 - States are flat `(..., D)`; leading axes are batch axes; structured layouts are described by `geometry`, not by the array shape.
 - Explicit PRNG keys; no global random state.
@@ -80,6 +82,7 @@ Every test protects a claim with an independent oracle; pick from what the exist
 | `KalmanOracle` | brute-force conditioning of the joint Gaussian built from raw constants (Gaussian and point-mass starts); Selector equals its dense matrix |
 | presets | documented settings (matrices, networks, noise levels) checked exactly; stationarity and climatology statistics |
 | misuse | `tests/test_fail_loud.py`: one realistic mistake per case, `match=` on the message |
+| parameter learning | jitted gradients of every continuous preset argument vs central finite differences; whole-model gradients vs the scalar route and a hand derivative; maximum likelihood with the oracle |
 | metrics | pairwise definitions, closed-form Gaussian CRPS, calibrated and under-dispersed synthetic ensembles |
 | end to end | `examples/` particle filter vs the oracle (statistical, over 32 runs) |
 

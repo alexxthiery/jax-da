@@ -24,6 +24,6 @@ It checks that `fn` returns the declared trailing shape.
 
 Because `fn` is a static field, the model passes through `jit` and `vmap`, and `jax.jacfwd(map)` gives Jacobians.
 Values captured by `fn`'s closure are compile-time constants: they cannot be swept with `vmap` or differentiated with `grad`.
-When a parameter must be differentiable or batched, write a `flax.struct.dataclass` map with the parameter as a field instead; `TanhSquared` is a short template and [CONTRIBUTING.md](../CONTRIBUTING.md) lists the steps.
+When a parameter must be differentiable or batched, write a `jax_da.struct.dataclass` map with the parameter as a field instead; `TanhSquared` is a short template and [CONTRIBUTING.md](../CONTRIBUTING.md) lists the steps.
 
 The built-in `Linear` and `Selector` are not `Function` wrappers on purpose: they expose `matrix`, `offset`, and `indices`, which the Kalman oracle and EnKF-type methods use.

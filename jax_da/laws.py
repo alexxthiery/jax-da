@@ -18,7 +18,7 @@ import math
 import jax
 import jax.numpy as jnp
 import numpy as np
-from flax import struct
+from jax_da import struct
 from jax import Array
 from jax.scipy.special import gammaln
 
@@ -26,10 +26,9 @@ from jax_da._validation import (
     check_event_shape,
     check_finite,
     check_positive,
+    check_positive_int,
     is_concrete,
-    is_numeric,
     per_component,
-    placeholder_dims,
 )
 
 
@@ -61,14 +60,13 @@ class Gaussian:
     loc: Array = 0.0
 
     def __post_init__(self):
-        # Both None happens when JAX rebuilds the pytree with None leaves (an in_axes tree);
-        # build through isotropic, diagonal, or full, which always set exactly one.
+        # Both None only by direct construction; isotropic, diagonal, and full always set exactly one.
         if self.std is not None and self.scale_tril is not None:
             raise ValueError("Gaussian takes std or scale_tril, not both")
         if self.std is not None:
             per_component(self, "std", self.dim)
             check_positive(self.std, "std")
-        if is_numeric(self.scale_tril):
+        if self.scale_tril is not None:
             if np.shape(self.scale_tril)[-2:] != (self.dim, self.dim):
                 raise ValueError(f"scale_tril must have trailing shape ({self.dim}, {self.dim}), "
                                  f"got {np.shape(self.scale_tril)}")
@@ -335,7 +333,7 @@ class PointMass:
     value: Array
 
     def __post_init__(self):
-        if is_numeric(self.value) and np.ndim(self.value) < 1:
+        if np.ndim(self.value) < 1:
             raise ValueError(f"PointMass value must have shape (..., dim), got shape {np.shape(self.value)}")
         check_finite(self.value, "PointMass value")
 
@@ -381,14 +379,11 @@ class Embedded:
     matrix: Array
 
     def __post_init__(self):
-        if not is_numeric(self.matrix):
-            return
         if np.ndim(self.matrix) < 2:
             raise ValueError(f"matrix must have shape (dim, r), got shape {np.shape(self.matrix)}")
         check_finite(self.matrix, "matrix")
-        inner_dim = getattr(self.law, "dim", None)
-        if isinstance(inner_dim, int) and np.shape(self.matrix)[-1] != inner_dim:
-            raise ValueError(f"matrix must have {inner_dim} columns to embed a law of dimension {inner_dim}, "
+        if np.shape(self.matrix)[-1] != self.law.dim:
+            raise ValueError(f"matrix must have {self.law.dim} columns to embed a law of dimension {self.law.dim}, "
                              f"got shape {np.shape(self.matrix)}")
 
     @property
@@ -432,10 +427,8 @@ class History:
     lags: int = struct.field(pytree_node=False)
 
     def __post_init__(self):
-        if not isinstance(self.lags, int) or self.lags < 1:
-            raise ValueError(f"lags must be a positive integer, got {self.lags!r}")
-        if not placeholder_dims(self.initial, self.transition) and \
-                not self.transition.in_dim == self.transition.dim == self.initial.dim:
+        check_positive_int(self.lags, "lags")
+        if not self.transition.in_dim == self.transition.dim == self.initial.dim:
             raise ValueError(f"transition must map R^D to R^D with D = initial.dim = {self.initial.dim}, "
                              f"got in_dim={self.transition.in_dim}, dim={self.transition.dim}")
 

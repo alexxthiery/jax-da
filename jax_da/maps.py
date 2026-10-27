@@ -13,10 +13,10 @@ from typing import Callable
 import jax
 import jax.numpy as jnp
 import numpy as np
-from flax import struct
+from jax_da import struct
 from jax import Array
 
-from jax_da._validation import check_event_shape, check_finite, is_numeric, per_component, require_map
+from jax_da._validation import check_event_shape, check_finite, check_positive_int, per_component, require_map
 
 
 @struct.dataclass
@@ -32,8 +32,6 @@ class Linear:
     offset: Array = 0.0
 
     def __post_init__(self):
-        if not is_numeric(self.matrix):
-            return
         if np.ndim(self.matrix) < 2:
             raise ValueError(f"matrix must have shape (..., dim, in_dim), got shape {np.shape(self.matrix)}")
         check_finite(self.matrix, "matrix")
@@ -106,8 +104,7 @@ class Selector:
     @classmethod
     def every(cls, in_dim: int, stride: int, offset: int = 0) -> "Selector":
         """Select components ``offset, offset + stride, ...``."""
-        if stride < 1:
-            raise ValueError(f"stride must be a positive integer, got {stride}")
+        check_positive_int(stride, "stride")
         return cls(in_dim=in_dim, indices=tuple(range(offset, in_dim, stride)))
 
     @property
@@ -179,7 +176,7 @@ class Function:
     directly would act on the wrong axis without error. ``fn`` is static, so
     the map passes through ``jit`` and ``vmap``; values captured by its closure
     are compile-time constants and cannot be differentiated or batched. For
-    differentiable parameters write a ``flax.struct.dataclass`` map instead.
+    differentiable parameters write a ``jax_da.struct.dataclass`` map instead.
 
     Attributes:
         fn: Map of a single state (static).

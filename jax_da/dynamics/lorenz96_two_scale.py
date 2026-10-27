@@ -2,10 +2,10 @@
 
 import jax
 import jax.numpy as jnp
-from flax import struct
+from jax_da import struct
 from jax import Array
 
-from jax_da._validation import check_event_shape
+from jax_da._validation import check_event_shape, check_positive_int
 from jax_da.dynamics._integrate import rk4, spin
 from jax_da.geometry import Unstructured
 
@@ -41,8 +41,7 @@ class Lorenz96TwoScale:
     substeps: int = struct.field(pytree_node=False, default=50)
 
     def __post_init__(self):
-        if self.substeps < 1:
-            raise ValueError(f"substeps must be a positive integer, got {self.substeps}")
+        check_positive_int(self.substeps, "substeps")
 
     @property
     def dim(self) -> int:

@@ -69,4 +69,4 @@ class SignObservation:
         return jnp.where(y[..., 0] == jnp.sign(x[..., 0]), jnp.log(0.9), jnp.log(0.1))
 ```
 
-To pass such a class through `jit` as part of a model argument, make it a `flax.struct.dataclass` (numeric parameters as fields); the contracts are in `jax_da/protocols.py`.
+To pass such a class through `jit` as part of a model argument, make it a `jax_da.struct.dataclass` (numeric parameters as fields); the contracts are in `jax_da/protocols.py`.

@@ -37,7 +37,7 @@ A deterministic transition (`Additive(map)`) or a `PointMass` initial law raises
 
 Leading axes are batch axes, so an ensemble `(N, D)` goes through every method unchanged.
 `simulate` splits all keys before its `lax.scan`, so a trajectory depends only on the key.
-The model is a pytree: pass it through `jit`, batch models with `vmap` (dimensions are read from trailing axes), and differentiate with respect to any numeric parameter.
+The model is a pytree: pass it through `jit`, batch models with `vmap` (dimensions are read from trailing axes), and differentiate with respect to any numeric parameter ([parameter_learning.md](parameter_learning.md)).
 
 Methods that exploit structure read it from the laws, for example an EnKF takes `ssm.observation.map.matrix` and `ssm.observation.noise.cov()` from an `Additive` observation.
-A model-error study uses two models, for example `truth.replace(transition=jd.Additive(jd.Lorenz96(dim=40, forcing=9.0)))`; `replace` is the Flax dataclass copy-with-changes.
+A model-error study uses two models, for example `truth.replace(transition=jd.Additive(jd.Lorenz96(dim=40, forcing=9.0)))`; `replace` is a copy with changes, validated like a construction.

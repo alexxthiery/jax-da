@@ -14,7 +14,7 @@ Use float64 (``jax_enable_x64``) when comparing a method against the oracle.
 
 import jax
 import jax.numpy as jnp
-from flax import struct
+from jax_da import struct
 from jax import Array
 from jax.scipy.linalg import cho_factor, cho_solve
 

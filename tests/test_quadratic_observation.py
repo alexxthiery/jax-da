@@ -123,3 +123,23 @@ def test_quadratic_one_step_posterior_matches_independent_quadrature(observation
         prior_cross_covariance = quad(lambda state: state ** 3 * norm.pdf(state, scale=np.sqrt(prior_variance)),
                                       -np.inf, np.inf)[0]
         assert prior_cross_covariance == pytest.approx(0.0, abs=1e-12)
+
+
+def test_quadratic_page_example_runs_and_matches_independent_quadrature():
+    """Executes every code block of docs/quadratic_observation.md (one namespace), then checks its summaries."""
+    import re
+    from pathlib import Path
+
+    text = (Path(__file__).resolve().parents[1] / "docs" / "quadratic_observation.md").read_text()
+    namespace = {}
+    for block in re.findall(r"```python\n(.*?)```", text, flags=re.S):
+        exec(compile(block, "docs/quadratic_observation.md", "exec"), namespace)
+    prior_std = 0.5 / np.sqrt(1 - 0.9 ** 2)  # the page uses the preset defaults and y = 1.44
+
+    def reference_kernel(state):
+        return norm.pdf(state, scale=prior_std) * norm.pdf(1.44, loc=state ** 2, scale=0.1)
+
+    normalizer = quad(reference_kernel, -np.inf, np.inf, epsabs=1e-12)[0]
+    second_moment = quad(lambda state: state ** 2 * reference_kernel(state), -np.inf, np.inf, epsabs=1e-12)[0]
+    np.testing.assert_allclose(namespace["second_moment"], second_moment / normalizer, rtol=1e-9)
+    np.testing.assert_allclose(namespace["positive_probability"], 0.5, atol=1e-12)  # the posterior is symmetric

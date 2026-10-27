@@ -2,10 +2,10 @@
 
 import jax
 import jax.numpy as jnp
-from flax import struct
+from jax_da import struct
 from jax import Array
 
-from jax_da._validation import check_event_shape
+from jax_da._validation import check_event_shape, check_positive_int
 from jax_da.dynamics._integrate import rk4, spin
 from jax_da.geometry import Ring
 
@@ -38,8 +38,7 @@ class Lorenz96:
     def __post_init__(self):
         if self.dim < 4:
             raise ValueError(f"Lorenz-96 needs dim >= 4, got {self.dim}")
-        if self.substeps < 1:
-            raise ValueError(f"substeps must be a positive integer, got {self.substeps}")
+        check_positive_int(self.substeps, "substeps")
 
     @property
     def geometry(self) -> Ring:

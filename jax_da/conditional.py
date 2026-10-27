@@ -15,11 +15,11 @@ members works as a conditional law; ``docs/laws.md`` has a template.
 import jax
 import jax.numpy as jnp
 import numpy as np
-from flax import struct
+from jax_da import struct
 from jax import Array
 from jax.scipy.special import gammaln
 
-from jax_da._validation import check_event_shape, is_concrete, placeholder_dims, require_map
+from jax_da._validation import check_event_shape, check_positive_int, is_concrete, require_map
 
 
 @struct.dataclass
@@ -39,7 +39,7 @@ class Additive:
 
     def __post_init__(self):
         require_map(self.map, "Additive map")
-        if self.noise is not None and not placeholder_dims(self.map, self.noise) and self.noise.dim != self.map.dim:
+        if self.noise is not None and self.noise.dim != self.map.dim:
             raise ValueError(f"noise.dim={self.noise.dim} != map.dim={self.map.dim}")
 
     @property
@@ -86,7 +86,7 @@ class Multiplicative:
 
     def __post_init__(self):
         require_map(self.log_scale, "Multiplicative log_scale")
-        if not placeholder_dims(self.log_scale, self.noise) and self.noise.dim != self.log_scale.dim:
+        if self.noise.dim != self.log_scale.dim:
             raise ValueError(f"noise.dim={self.noise.dim} != log_scale.dim={self.log_scale.dim}")
 
     @property
@@ -168,7 +168,7 @@ class Precomposed:
 
     def __post_init__(self):
         require_map(self.map, "Precomposed map")
-        if not placeholder_dims(self.law, self.map) and self.law.in_dim != self.map.dim:
+        if self.law.in_dim != self.map.dim:
             raise ValueError(f"law.in_dim={self.law.in_dim} != map.dim={self.map.dim}")
 
     @property
@@ -206,9 +206,8 @@ class Lagged:
     lags: int = struct.field(pytree_node=False)
 
     def __post_init__(self):
-        if not isinstance(self.lags, int) or self.lags < 1:
-            raise ValueError(f"lags must be a positive integer, got {self.lags!r}")
-        if not placeholder_dims(self.transition) and self.transition.in_dim != self.transition.dim:
+        check_positive_int(self.lags, "lags")
+        if self.transition.in_dim != self.transition.dim:
             raise ValueError(f"transition must map R^D to R^D, got in_dim={self.transition.in_dim}, "
                              f"dim={self.transition.dim}")
 

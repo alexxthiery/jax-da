@@ -43,9 +43,12 @@ Per-component parameters (`std`, `scale`, `loc`, `offset`) are normalized to sha
 **Singular laws are explicit.** Noise on a subspace and singular stationary laws are `Embedded` laws with a declared range; `Gaussian.full` keeps rejecting a singular covariance, so singularity never enters by accident.
 A stacked-history model starts from the first states of a genuine trajectory (`History`), so its delayed observations have exactly the base model's law.
 
-**Pytree-safe validation.** `__post_init__` also runs when JAX rebuilds a pytree, with non-numeric placeholder leaves (`object()`, `None`, or tuples from `tree.map(jnp.shape, ...)`) or with batched leaves `(..., dim)`.
-Checks skip non-numeric leaves and read dimensions from trailing axes, so rebuilds and `vmap`-batched models work.
-Plain integers are validated like any parameter, so a `vmap` `in_axes` tree built by mapping every leaf to `0` is rejected; use `in_axes=0` or a prefix instead.
+**Validation on construction, not on rebuilds.** `__post_init__` checks run when an object is constructed (directly, through a named constructor, or with `replace`).
+JAX rebuilds (`jax.grad` of a model, optimizer states, `tree.map`, batched outputs of `vmap`) skip them (`jax_da/struct.py`): their leaves are derivatives, moments, or placeholders, not parameters.
+The cost is that a model produced by an optimizer step is not re-checked; learn constrained parameters through unconstrained ones ([parameter_learning.md](parameter_learning.md)).
+
+**Differentiable parameters.** Numerics are `jax.numpy`, and value checks skip traced values, so every continuous parameter of a model or preset is differentiable under `jit` on any device.
+NumPy builds only static structure: sizes, indices, and matrices drawn from a seed.
 
 **Out of scope for now.** Time-varying models (a transition depending on $t$) and non-flat states (a discrete mode with a continuous state, as in switching linear dynamical systems).
 
@@ -56,7 +59,7 @@ The cache is built under `jax.ensure_compile_time_eval`, so a first build inside
 
 ## Conventions
 
-- `flax.struct.dataclass` objects: numeric parameters are pytree children (sweep with `vmap`, differentiate with `grad`); sizes, modes, and loop counts are static.
+- `jax_da.struct.dataclass` objects: numeric parameters are pytree children (sweep with `vmap`, differentiate with `grad`); sizes, modes, and loop counts are static.
 - Explicit PRNG keys; `simulate` splits all keys before its `lax.scan`, so a trajectory depends only on its key.
 - float32 by default; tests enable float64 for reference comparisons.
 - Trailing shapes are checked and raise `ValueError`; inputs are never reshaped to make them fit.

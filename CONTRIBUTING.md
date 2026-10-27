@@ -4,10 +4,11 @@
 
 For a one-off model, wrap a JAX function with `Function` (see `docs/function_models.md`); write a class when the model should expose structure or have differentiable parameters.
 
-1. Create `jax_da/dynamics/<name>.py` with a `flax.struct.dataclass` satisfying `jax_da.protocols.Map` (with `in_dim == dim`); `tanh_squared.py` is the short template, `lorenz96.py` the ODE one.
+1. Create `jax_da/dynamics/<name>.py` with a `jax_da.struct.dataclass` satisfying `jax_da.protocols.Map` (with `in_dim == dim`); `tanh_squared.py` is the short template, `lorenz96.py` the ODE one.
    - Fields: numeric parameters are pytree children (they can be swept with `vmap` and differentiated); sizes, `substeps`, and anything that sets a loop count or a solver are `struct.field(pytree_node=False)`.
    - Members: `dim`, `in_dim`, and `geometry` properties; `__call__(x)` over one interval starting with `check_event_shape(x, (self.dim,))`; for chaotic systems `initial_condition(key)` and `spinup(x, n_steps)`.
    - `__call__` must accept any leading batch axes; read dimensions from trailing array axes.
+   - Write the numerics in `jax.numpy` with no Python control flow on parameter values, so parameters are differentiable under `jit` ([docs/parameter_learning.md](docs/parameter_learning.md)).
    - Fail loud: validate parameters in `__post_init__` with the helpers in `jax_da/_validation.py` (`check_positive`, `check_finite`, `per_component`), and add each check to `tests/test_fail_loud.py`.
 2. Export it from `jax_da/dynamics/__init__.py` and `jax_da/__init__.py`.
 3. Add it to `MAPS` in `tests/test_interface.py`, and add tests with at least one check against an independent reference: a conservation law or energy budget, a fixed point, a hand-computed right-hand side, or a published statistic.
