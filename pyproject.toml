@@ -17,7 +17,7 @@ dependencies = [
 
 [project.optional-dependencies]
 pde = ["exponax>=0.2"]
-dev = ["pytest>=7.0", "scipy>=1.10"]
+dev = ["pytest>=7.0", "pytest-xdist>=3.0", "scipy>=1.10"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["jax_da"]
@@ -26,7 +26,12 @@ packages = ["jax_da"]
 # Lets `pytest` import jax_da from a source checkout without an install.
 pythonpath = ["."]
 testpaths = ["tests"]
-addopts = "-m 'not pde'"
+# Parallel by default (needs the dev extra's pytest-xdist); tests/conftest.py sizes -n auto.
+# -n N or PYTEST_XDIST_AUTO_NUM_WORKERS sets the count; -n 0 runs serially.
+addopts = "-m 'not pde' -n auto"
+# Workers share the optional compilation cache (tests/conftest.py); one may read an entry another is still
+# writing. JAX detects the truncated entry and recompiles, so only the warning needs silencing.
+filterwarnings = ["ignore:Error reading persistent compilation cache entry:UserWarning"]
 markers = [
     "pde: needs the optional Exponax dependency (KS, Kolmogorov); run with -m pde",
 ]

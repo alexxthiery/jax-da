@@ -15,8 +15,15 @@ Read in this order: this file, the [README](README.md) (interface table), `jax_d
 ## Commands
 
 ```bash
-# Tests from a source checkout (pyproject puts the repo root on the path)
+# Tests from a source checkout (pyproject puts the repo root on the path), one worker per available
+# CPU up to 8, on CPU unless JAX_PLATFORMS is set; needs the dev extra (pytest-xdist)
 python -m pytest
+
+# Optional: reuse compilations across runs (about half the time on a warm cache); pick a per-user path
+export JAX_COMPILATION_CACHE_DIR=~/.cache/jax-da
+
+# Serial run, for pdb, print output, or a single test
+python -m pytest -n 0 tests/test_laws.py
 
 # Exponax-backed models
 python -m pytest -m pde
@@ -112,7 +119,8 @@ When asked, prove a test is useful this way:
 
 ## Gotchas
 
-- `tests/conftest.py` enables float64; library defaults stay float32.
+- `tests/conftest.py` enables float64 and selects CPU (unless `JAX_PLATFORMS` is set); library defaults stay float32.
+- `-n auto` counts the CPUs the process may use (a batch job's allocation on Linux), capped at 8 in `tests/conftest.py`; `-n N` or `PYTEST_XDIST_AUTO_NUM_WORKERS` overrides it.
 - KS and Kolmogorov parameters are static: changing one builds a new Exponax stepper (cached per configuration).
 - `dt` of a PDE model must be a multiple of `dt_inner`.
 - `examples/` import `jax_da` as an installed package; tests add the repo root to the path via `pyproject.toml`.

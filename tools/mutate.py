@@ -104,8 +104,12 @@ def run(mutant, work: Path) -> tuple[bool, str]:
     if text.count(old) != 1:
         raise SystemExit(f"{name}: pattern not found exactly once in jax_da/{rel}; update the mutant")
     path.write_text(text.replace(old, new))
-    cmd = [sys.executable, "-m", "pytest", "-x", "-q", "-p", "no:cacheprovider", *(["-m", "pde"] if pde else [])]
+    # Mutants already run in parallel, so each suite runs serially (-n 0).
+    cmd = [sys.executable, "-m", "pytest", "-x", "-q", "-n", "0", "-p", "no:cacheprovider",
+           *(["-m", "pde"] if pde else [])]
     result = subprocess.run(cmd, cwd=work, capture_output=True, text=True)
+    if result.returncode == 4:  # a usage error (for example a missing plugin) would count as a kill
+        raise SystemExit(f"{name}: pytest could not start: {result.stderr.strip()}")
     first_failure = next((line for line in result.stdout.splitlines() if line.startswith("FAILED")), "")
     return result.returncode != 0, first_failure
 

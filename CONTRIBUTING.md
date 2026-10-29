@@ -37,7 +37,8 @@ A preset is a function in `jax_da/problems.py` that returns a `StateSpaceModel` 
 ## Tests
 
 ```bash
-python -m pytest            # default suite
+python -m pytest            # default suite, in parallel (pytest-xdist)
+python -m pytest -n 0       # serially, for debugging
 python -m pytest -m pde     # Exponax-backed models
 ```
 
