@@ -29,7 +29,8 @@ def enkf(ssm, observations, key, n_members, inflation=1.05):
         forecast = mean + anomalies
         P_HT = anomalies.T @ (anomalies @ H.T) / (n_members - 1)
         gain = jnp.linalg.solve(H @ P_HT + R, P_HT.T).T
-        perturbed = y + obs_noise.sample(k_obs, (n_members,))
+        # Zero-mean perturbations: observe_mean already includes the noise mean loc.
+        perturbed = y + obs_noise.sample(k_obs, (n_members,)) - obs_noise.loc
         analysis = forecast + (perturbed - ssm.observe_mean(forecast)) @ gain.T
         return analysis, analysis
 

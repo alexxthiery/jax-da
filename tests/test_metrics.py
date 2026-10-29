@@ -67,6 +67,40 @@ def test_energy_score_matches_pairwise_euclidean_definition():
     np.testing.assert_allclose(metrics.energy_score(ens, truth), term1 - 0.5 * term2, rtol=1e-12)
 
 
+def test_energy_score_gradient_is_finite_and_matches_finite_differences():
+    # The pairwise term has |x_i - x_i| = 0 on its diagonal, where the derivative of a norm is undefined.
+    ens = jax.random.normal(jax.random.PRNGKey(11), (6, 3))
+    truth = jax.random.normal(jax.random.PRNGKey(12), (3,))
+    grad = jax.grad(lambda e: metrics.energy_score(e, truth))(ens)
+    assert bool(jnp.all(jnp.isfinite(grad)))
+    h, i, j = 1e-6, 2, 1
+    bump = jnp.zeros_like(ens).at[i, j].set(h)
+    fd = (metrics.energy_score(ens + bump, truth) - metrics.energy_score(ens - bump, truth)) / (2 * h)
+    np.testing.assert_allclose(grad[i, j], fd, rtol=1e-6)
+    # A member equal to the truth is the same kink in the first term.
+    assert bool(jnp.all(jnp.isfinite(jax.grad(lambda e: metrics.energy_score(e, ens[0]))(ens))))
+
+
+def test_spread_skill_ratio_gradient_with_a_collapsed_step_matches_finite_differences():
+    # An ensemble with zero spread at one time (for example started from a point mass) is a smooth point of
+    # the variance, so the gradient must be finite there.
+    ens = jax.random.normal(jax.random.PRNGKey(13), (3, 5, 2)).at[0].set(1.0)
+    truth = jax.random.normal(jax.random.PRNGKey(14), (3, 2))
+    grad = jax.grad(lambda e: metrics.spread_skill_ratio(e, truth))(ens)
+    h = 1e-6
+    for index in [(0, 0, 0), (0, 3, 1), (2, 1, 0)]:
+        bump = jnp.zeros_like(ens).at[index].set(h)
+        fd = (metrics.spread_skill_ratio(ens + bump, truth) - metrics.spread_skill_ratio(ens - bump, truth)) / (2 * h)
+        np.testing.assert_allclose(grad[index], fd, rtol=1e-5, atol=1e-9)
+
+
+def test_coverage_vmaps_over_the_level():
+    ens, truth = calibrated(jax.random.PRNGKey(3), 50, 20, 2)
+    levels = jnp.array([0.5, 0.9])
+    batched = jax.vmap(lambda level: metrics.coverage(ens, truth, level))(levels)
+    np.testing.assert_allclose(batched, [metrics.coverage(ens, truth, float(level)) for level in levels])
+
+
 def test_energy_score_equals_crps_in_one_dimension():
     ens = jax.random.normal(jax.random.PRNGKey(4), (5, 9, 1))
     truth = jax.random.normal(jax.random.PRNGKey(5), (5, 1))

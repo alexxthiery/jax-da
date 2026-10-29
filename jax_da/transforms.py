@@ -7,18 +7,18 @@ from jax_da.ssm import StateSpaceModel
 
 
 def delayed(ssm: StateSpaceModel, lags: int) -> StateSpaceModel:
-    """Delayed-observation version of ``ssm``: ``y_t`` observes ``x_{t-lags}``.
+    """Delayed-observation version of ``ssm``: ``y_t`` sees the state ``lags`` steps older than the newest.
 
-    The state is the stacked history ``u_t = (x_t, x_{t-1}, ..., x_{t-lags})``, newest
-    block first. The transition draws the newest block from ``ssm.transition`` and
-    shifts the rest (``Lagged``); the observation applies ``ssm.observation`` to the
-    oldest block (``Precomposed``); ``u_0`` holds the first ``lags + 1`` states of a
-    trajectory of ``ssm`` (``History``). Hence ``y_t`` has the law of the base model's
-    ``y_t``: the oldest block of ``u_t`` is the base state ``x_t``, and the filtering
-    law of that block given ``y_1..y_t`` is the base filter. Fresh noise reaches the
-    observations only after ``lags`` transitions, which makes particle methods select
-    on inherited randomness. Works for any model; linear-Gaussian models stay solvable
-    by ``KalmanOracle``.
+    In the base model's time indexing the state is the stacked history
+    ``u_t = (x_{t+lags}, ..., x_{t+1}, x_t)``, newest block first. The transition draws
+    the newest block from ``ssm.transition`` and shifts the rest (``Lagged``); the
+    observation applies ``ssm.observation`` to the oldest block ``x_t``
+    (``Precomposed``); ``u_0 = (x_lags, ..., x_0)`` holds the first ``lags + 1`` states
+    of a trajectory of ``ssm`` (``History``). Hence ``y_t`` has the law of the base
+    model's ``y_t``, and the filtering law of the oldest block given ``y_1..y_t`` is
+    the base filter. Fresh noise reaches the observations only after ``lags``
+    transitions, which makes particle methods select on inherited randomness. Works
+    for any model; linear-Gaussian models stay solvable by ``KalmanOracle``.
 
     Args:
         ssm: Base model on ``R^D``.

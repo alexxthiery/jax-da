@@ -5,7 +5,7 @@ import numpy as np
 from jax_da import struct
 from jax import Array
 
-from jax_da._validation import check_event_shape, check_finite
+from jax_da._validation import check_event_shape, check_finite, per_component
 from jax_da.geometry import Unstructured
 
 
@@ -34,6 +34,10 @@ class TanhSquared:
         if np.ndim(self.B) < 2 or np.shape(self.B)[-1] != np.shape(self.B)[-2]:
             raise ValueError(f"B must be square, got shape {np.shape(self.B)}")
         check_finite(self.B, "B")
+        object.__setattr__(self, "B", jnp.asarray(self.B))  # a list has no .shape
+        per_component(self, "offset", self.dim)
+        for name in ("rho", "alpha", "offset"):
+            check_finite(getattr(self, name), name)
 
     @property
     def dim(self) -> int:

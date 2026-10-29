@@ -7,6 +7,8 @@ means, so localized methods can compute distances without knowing the model.
 import numpy as np
 from jax_da import struct
 
+from jax_da._validation import check_positive_int
+
 
 def _targets(dim: int, indices) -> np.ndarray:
     idx = np.arange(dim) if indices is None else np.asarray(indices)
@@ -27,6 +29,9 @@ class Unstructured:
 
     dim: int = struct.field(pytree_node=False)
 
+    def __post_init__(self):
+        check_positive_int(self.dim, "dim")
+
     def distances(self, indices=None) -> np.ndarray:
         """Raises: there is no notion of distance between components."""
         raise NotImplementedError("Unstructured geometry has no distances")
@@ -43,8 +48,7 @@ class Ring:
     n: int = struct.field(pytree_node=False)
 
     def __post_init__(self):
-        if self.n < 1:
-            raise ValueError(f"Ring needs a positive number of sites, got {self.n}")
+        check_positive_int(self.n, "n")
 
     @property
     def dim(self) -> int:
@@ -77,8 +81,8 @@ class Torus2D:
     width: int = struct.field(pytree_node=False)
 
     def __post_init__(self):
-        if self.height < 1 or self.width < 1:
-            raise ValueError(f"Torus2D needs positive height and width, got {self.height} x {self.width}")
+        check_positive_int(self.height, "height")
+        check_positive_int(self.width, "width")
 
     @property
     def dim(self) -> int:

@@ -11,7 +11,9 @@ Continuous parameters (noise stds, coefficients, physical constants) are built
 with ``jax.numpy``, so ``jax.grad`` and ``jax.jit`` can trace them: build the
 model inside a loss and differentiate with respect to the parameter. Structural
 arguments (sizes, ``obs_every``, ``order``, seeds, ``n_spinup``, ``substeps``) are
-static Python values. Exceptions are noted per preset.
+static Python values. Exceptions are noted in the preset's docstring and listed
+in ``docs/parameter_learning.md``. Presets take noise levels, not laws; to swap a
+law, ``replace`` it on the returned model.
 """
 
 import math
@@ -22,7 +24,7 @@ import numpy as np
 
 from jax import Array
 
-from jax_da._validation import check_positive, check_positive_int, is_concrete, is_numeric
+from jax_da._validation import check_nonnegative_int, check_positive, check_positive_int, is_concrete, is_numeric
 from jax_da.conditional import Additive, Multiplicative, Poisson
 from jax_da.dynamics.kolmogorov import KolmogorovFlow
 from jax_da.dynamics.ks import KuramotoSivashinsky
@@ -37,6 +39,7 @@ from jax_da.ssm import StateSpaceModel
 
 
 def _attractor_point(dynamics, n_spinup: int, attractor_seed: int):
+    check_nonnegative_int(n_spinup, "n_spinup")
     x = dynamics.initial_condition(jax.random.PRNGKey(attractor_seed))
     return jax.jit(dynamics.spinup, static_argnums=1)(x, n_spinup)
 
@@ -61,6 +64,8 @@ def _chaotic(dynamics, obs_operator, obs_std, initial_std, model_error_std, n_sp
 def linear_gaussian(dim: int = 4, obs_every: int = 2, obs_std: float = 0.5, model_error_std: float = 0.3,
                     initial_std: float = 1.0, decay: float = 0.98, angle: float = 0.2) -> StateSpaceModel:
     """Damped rotations observed on every ``obs_every``-th component; exact answers via ``KalmanOracle``."""
+    check_positive_int(dim, "dim")
+    check_positive_int(obs_every, "obs_every")
     observe = Selector.every(dim, obs_every)
     return StateSpaceModel(
         initial=Gaussian.isotropic(dim, initial_std),
@@ -94,8 +99,10 @@ def linear_gaussian_full(state_dim: int = 6, obs_dim: int = 3, spectral_radius: 
     at unit scale, so the model is identical across JAX versions and devices; the
     scalar parameters then rescale them in ``jax.numpy``. Exact answers via ``KalmanOracle``.
     """
-    if state_dim < 1 or obs_dim < 1:
-        raise ValueError(f"state_dim and obs_dim must be positive, got {state_dim} and {obs_dim}")
+    check_positive_int(state_dim, "state_dim")
+    check_positive_int(obs_dim, "obs_dim")
+    for name, std in (("model_error_std", model_error_std), ("obs_std", obs_std), ("initial_std", initial_std)):
+        check_positive(std, name)  # squared below, so a negative value would pass silently
     rng = np.random.default_rng(seed)
     a = rng.standard_normal((state_dim, state_dim))
     a /= np.max(np.abs(np.linalg.eigvals(a)))  # spectral radius 1
@@ -186,11 +193,19 @@ def advection_diffusion(grid_shape: tuple[int, ...] = (256,), dt: float = 1.0, v
     Returns:
         A linear-Gaussian ``StateSpaceModel`` with ``Ring`` or ``Torus2D`` geometry.
     """
-    shape = tuple(int(n) for n in grid_shape)
-    if len(shape) not in (1, 2):
+    if np.ndim(grid_shape) != 1 or len(grid_shape) not in (1, 2):
         raise ValueError(f"grid_shape must be (n,) or (height, width), got {grid_shape}")
+    for n in grid_shape:
+        check_positive_int(n, "grid_shape entry")
+    shape = tuple(int(n) for n in grid_shape)
     if is_concrete(damping) and not damping > 0:
         raise ValueError(f"damping must be positive for a stationary climatology, got {damping}")
+    check_positive(dt, "dt")
+    check_positive(model_error_std, "model_error_std")  # squared below, so a negative value would pass silently
+    if is_concrete(diffusivity) and not diffusivity >= 0:
+        raise ValueError(f"diffusivity must be >= 0, got {diffusivity}")
+    if is_concrete(nugget) and not 0 <= nugget <= 1:
+        raise ValueError(f"nugget is the white fraction of the noise variance and must lie in [0, 1], got {nugget}")
     check_positive_int(obs_every, "obs_every")
     velocity = jnp.broadcast_to(jnp.asarray(velocity, dtype=float), (len(shape),))
     k = np.meshgrid(*[2 * np.pi * np.fft.fftfreq(n) for n in shape], indexing="ij")  # static wavenumbers
@@ -256,6 +271,7 @@ def integrated_random_walk(order: int = 2, dt: float = 1.0, noise_std: float = 1
     """
     check_positive_int(order, "order")
     check_positive(dt, "dt")
+    check_positive(noise_std, "noise_std")  # squared in the exact covariance, so a negative value would pass
     if discretization not in ("exact", "euler"):
         raise ValueError(f"discretization must be 'exact' or 'euler', got {discretization!r}")
     n = order
@@ -280,7 +296,10 @@ def integrated_random_walk(order: int = 2, dt: float = 1.0, noise_std: float = 1
 
 def lorenz63(dt: float = 0.25, obs_std: float = 2 ** 0.5, initial_std: float = 1.0, model_error_std: float = 0.0,
              n_spinup: int = 1000, attractor_seed: int = 0) -> StateSpaceModel:
-    """Lorenz-63 observed in all components every 0.25 time units with ``R = 2 I`` (Sakov et al. 2012)."""
+    """Lorenz-63 observed in all components every 0.25 time units with ``R = 2 I`` (Sakov et al. 2012).
+
+    ``dt`` sets the number of RK4 substeps (step about 0.01), so it is static, not differentiable.
+    """
     dynamics = Lorenz63(dt=dt, substeps=max(1, round(dt / 0.01)))
     return _chaotic(dynamics, Selector(3, (0, 1, 2)), obs_std, initial_std, model_error_std, n_spinup, attractor_seed)
 
@@ -294,6 +313,7 @@ def lorenz96(dim: int = 40, obs_every: int = 1, dt: float = 0.05, forcing: float
     ``substeps`` sets the RK4 steps per observation interval. When increasing
     ``dt``, increase it proportionally to keep the integration step unchanged.
     """
+    check_positive_int(obs_every, "obs_every")
     dynamics = Lorenz96(dim=dim, dt=dt, forcing=forcing, substeps=substeps)
     return _chaotic(dynamics, Selector.every(dim, obs_every), obs_std, initial_std, model_error_std,
                     n_spinup, attractor_seed)
@@ -317,7 +337,11 @@ def lorenz96_two_scale(n_slow: int = 8, n_fast: int = 32, dt: float = 0.05, forc
 def kuramoto_sivashinsky(num_points: int = 128, obs_every: int = 8, dt: float = 1.0, obs_std: float = 0.7,
                          initial_std: float = 0.1, model_error_std: float = 0.0, n_spinup: int = 500,
                          attractor_seed: int = 0) -> StateSpaceModel:
-    """KS on ``L = 32 pi`` with 128 points, every 8th point observed every time unit (Bach et al. 2025). Needs Exponax."""
+    """KS on ``L = 32 pi`` with 128 points, every 8th point observed every time unit (Bach et al. 2025). Needs Exponax.
+
+    ``num_points`` and ``dt`` define a cached spectral stepper, so they are static; the stds are differentiable.
+    """
+    check_positive_int(obs_every, "obs_every")
     dynamics = KuramotoSivashinsky(num_points=num_points, dt=dt)
     return _chaotic(dynamics, Selector.every(num_points, obs_every), obs_std, initial_std, model_error_std,
                     n_spinup, attractor_seed)
@@ -328,8 +352,10 @@ def kolmogorov(resolution: int = 64, obs_per_side: int = 8, dt: float = 0.2, obs
                attractor_seed: int = 0) -> StateSpaceModel:
     """Kolmogorov flow at ``Re = 100`` on a 64 x 64 grid, vorticity observed on an 8 x 8 sub-grid. Needs Exponax.
 
-    Spin-up at full resolution takes some seconds.
+    Spin-up at full resolution takes some seconds. ``resolution`` and ``dt`` define a cached
+    spectral stepper, so they are static; the stds are differentiable.
     """
+    check_positive_int(obs_per_side, "obs_per_side")
     dynamics = KolmogorovFlow(resolution=resolution, dt=dt)
     side = [(k * resolution) // obs_per_side for k in range(obs_per_side)]
     indices = tuple(i * resolution + j for i in side for j in side)
@@ -344,7 +370,7 @@ def quadratic_observation(phi: float = 0.9, model_error_std: float = 0.5,
     ``x_t = phi * x_{t-1} + eta_t``, ``y_t = x_t**2 + eps_t``, with independent
     zero-mean Gaussian noises of std ``model_error_std`` and ``obs_std``.
     The initial law has variance ``model_error_std**2 / (1 - phi**2)``.
-    A symmetric prior has zero covariance with its square even when the
+    A prior symmetric about zero has zero covariance with its square even when the
     observation changes its variance or creates two posterior modes.
 
     Args:
@@ -392,6 +418,7 @@ def stochastic_volatility(dim: int = 1, phi: float = 0.98, sigma: float = 0.15, 
     """
     if is_concrete(phi) and not abs(phi) < 1:
         raise ValueError(f"|phi| must be < 1 for a stationary initial law, got {phi}")
+    check_positive_int(dim, "dim")
     check_positive(sigma, "sigma")
     check_positive(beta, "beta")
     eye = jnp.eye(dim)
@@ -416,6 +443,8 @@ def nonlinear_poisson(state_dim: int = 4, obs_dim: int = 32, rho: float = 0.55, 
     Matrices come from ``numpy.random.default_rng(seed)``. ``rho``, ``alpha``,
     and ``q`` are pytree children, so they can be learned by gradient.
     """
+    check_positive_int(state_dim, "state_dim")
+    check_positive_int(obs_dim, "obs_dim")
     rng = np.random.default_rng(seed)
     if state_dim == 1:
         B = np.array([[1.5]])

@@ -37,6 +37,18 @@ def test_enkf_tracks_lorenz96_below_the_observation_noise():
     assert 0.7 < float(jax_da.metrics.spread_skill_ratio(analyses[100:], traj.states[100:])) < 1.3
 
 
+def test_enkf_matches_the_kalman_oracle_with_biased_observation_noise():
+    # Without inflation and with many members the stochastic EnKF converges to the Kalman filter; a nonzero
+    # noise mean must enter the innovation exactly once.
+    base = jax_da.problems.linear_gaussian(dim=2, obs_every=1)
+    ssm = base.replace(observation=jax_da.Additive(base.observation.map, jax_da.Gaussian.isotropic(2, 0.5, loc=2.0)))
+    traj = ssm.simulate(jax.random.PRNGKey(0), 20)
+    exact = jax_da.KalmanOracle.from_ssm(ssm).filter(traj.observations)
+    analyses = jax.jit(enkf, static_argnums=3)(ssm, traj.observations, jax.random.PRNGKey(1), 4000, inflation=1.0)
+    # Monte Carlo error of the mean is about posterior std / sqrt(N) = 0.4 / 63; a +loc bias would be 2.
+    assert float(jnp.abs(analyses.mean(1) - exact.means).max()) < 0.1
+
+
 def test_function_defined_model_is_filtered_by_the_generic_particle_filter():
     from custom_model import run
 

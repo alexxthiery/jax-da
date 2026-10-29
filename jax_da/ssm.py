@@ -12,7 +12,7 @@ import jax.numpy as jnp
 from jax_da import struct
 from jax import Array
 
-from jax_da._validation import check_event_shape, check_finite, check_positive_int
+from jax_da._validation import check_event_shape, check_finite, check_positive_int, require_law
 from jax_da.geometry import Unstructured
 from jax_da.protocols import ConditionalLaw, Geometry, Law
 
@@ -56,6 +56,7 @@ class StateSpaceModel:
         if hasattr(self.initial, "in_dim"):
             raise ValueError("initial must be an unconditional law (dim, sample(key, shape), log_prob(x)), "
                              f"got the conditional law {type(self.initial).__name__}")
+        require_law(self.initial, "initial")
         for name in ("transition", "observation"):
             law = getattr(self, name)
             if not isinstance(law, ConditionalLaw):

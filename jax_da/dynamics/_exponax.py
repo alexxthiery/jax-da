@@ -10,7 +10,8 @@ def require_exponax():
         import exponax
     except ImportError as error:
         raise ImportError(
-            "This model needs Exponax: pip install 'jax-da[pde]' (or pip install exponax)") from error
+            "This model needs Exponax: pip install -e '.[pde]' from a jax-da checkout, "
+            "or pip install exponax") from error
     return exponax
 
 

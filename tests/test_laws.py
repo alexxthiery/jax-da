@@ -111,3 +111,66 @@ def test_laws_trace_under_jit_vmap_grad():
     scales = jnp.array([0.5, 1.0, 2.0])
     batched = jax.vmap(lambda s: Laplace(D, scale=s).log_prob(x[0]))(scales)
     np.testing.assert_allclose(batched, [Laplace(D, scale=float(s)).log_prob(x[0]) for s in scales], rtol=1e-12)
+
+
+def test_full_gaussian_methods_agree_after_a_rebuild_fills_the_upper_triangle():
+    # A gradient step on a whole model adds the gradient of every method, so scale_tril can gain
+    # upper-triangle entries; log_prob, cov, and sample must keep describing one law.
+    law = LAWS["gaussian_full"]
+    stepped = jax.tree.map(lambda p: p + 0.1 * jnp.ones_like(p), law)
+    x = jnp.array([0.1, -0.5, 1.7])
+    cov = np.asarray(stepped.cov())
+    assert np.allclose(cov, np.tril(np.asarray(stepped.scale_tril)) @ np.tril(np.asarray(stepped.scale_tril)).T)
+    np.testing.assert_allclose(stepped.log_prob(x), stats.multivariate_normal(stepped.loc, cov).logpdf(x), rtol=1e-12)
+    draws = stepped.sample(jax.random.PRNGKey(0), (200_000,))
+    np.testing.assert_allclose(np.cov(np.asarray(draws).T), cov, atol=0.03)
+
+
+def test_full_covariance_accepts_float32_round_off_but_not_real_asymmetry():
+    # A P A^T + Q computed in float32 (the library default) is symmetric only to about 1e-7.
+    rng = np.random.default_rng(0)
+    A, P = rng.standard_normal((5, 5)).astype(np.float32), rng.standard_normal((5, 5)).astype(np.float32)
+    cov = A @ (P @ P.T) @ A.T + np.eye(5, dtype=np.float32)
+    assert np.abs(cov - cov.T).max() > 1e-8 * np.abs(cov).max()  # the case that used to be rejected
+    np.testing.assert_allclose(Gaussian.full(cov).cov(), cov, rtol=1e-5, atol=1e-5)
+    with pytest.raises(ValueError, match="symmetric"):
+        Gaussian.full(cov + 1e-3 * np.triu(np.ones((5, 5), dtype=np.float32), 1) * np.abs(cov).max())
+    with pytest.raises(ValueError, match="symmetric"):  # the tolerance is relative, so small scales are not exempt
+        Gaussian.full(1e-9 * np.array([[1.0, 0.5], [0.0, 1.0]]))
+
+
+def test_student_t_with_std_traces_in_df():
+    variance = jax.jit(lambda df: StudentT.with_std(2, df, 0.3).variance())(5.0)
+    np.testing.assert_allclose(variance, [0.09, 0.09], rtol=1e-6)
+
+
+def test_mixture_gradient_is_exact_at_zero_outlier_prob_and_matches_finite_differences_inside():
+    x = jnp.array([0.3, 2.5, -1.0])
+
+    def f(p, std, loc):
+        return GaussianMixture(D, std=std, outlier_prob=p, outlier_scale=6.0, loc=loc).log_prob(x)
+
+    # d/dp log((1 - p) N1 + p N2) at p = 0 is N2 / N1 - 1 per component (one-sided: p >= 0).
+    n1, n2 = stats.norm(0, 0.5).pdf(np.asarray(x)), stats.norm(0, 3.0).pdf(np.asarray(x))
+    np.testing.assert_allclose(jax.grad(f)(0.0, 0.5, 0.0), (n2 / n1 - 1).sum(), rtol=1e-10)
+    # Inside the domain every parameter's gradient equals a central finite difference.
+    point, h = (0.05, 0.5, 0.2), 1e-6
+    grads = jax.grad(f, argnums=(0, 1, 2))(*point)
+    for i, g in enumerate(grads):
+        up, down = list(point), list(point)
+        up[i], down[i] = point[i] + h, point[i] - h
+        np.testing.assert_allclose(g, (f(*up) - f(*down)) / (2 * h), rtol=1e-6)
+
+
+def test_mixture_at_zero_outlier_prob_has_the_gaussian_gradient_far_in_the_tails():
+    # At x = 40 the outlier-to-core density ratio exp(0.495 x^2) overflows float64; the mixture is N(loc, std^2).
+    x, std, loc = 40.0, 1.0, 0.0
+
+    def f(x, std, loc):
+        return GaussianMixture(1, std=std, outlier_prob=0.0, outlier_scale=10.0, loc=loc).log_prob(jnp.array([x]))
+
+    grads = jax.jit(jax.grad(f, argnums=(0, 1, 2)))(x, std, loc)
+    # d/dx, d/dstd, d/dloc of log N(x; loc, std^2), by hand.
+    np.testing.assert_allclose(grads, [-(x - loc) / std ** 2, (x - loc) ** 2 / std ** 3 - 1 / std, (x - loc) / std ** 2],
+                               rtol=1e-12)
+    np.testing.assert_allclose(jax.jacfwd(f)(x, std, loc), -(x - loc) / std ** 2, rtol=1e-12)

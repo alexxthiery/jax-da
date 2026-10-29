@@ -65,7 +65,7 @@ MUTANTS = [
     ("M36 Laplace log_prob ignores loc", "laws.py", "jnp.abs(x - self.loc) / scale", "jnp.abs(x) / scale", False),
     ("M37 Cauchy sample ignores loc", "laws.py", "return self.loc + self.scale * jax.random.cauchy", "return self.scale * jax.random.cauchy", False),
     ("M38 mixture log_prob ignores loc", "laws.py", "std = jnp.broadcast_to(self.std, (self.dim,))\n        e = x - self.loc", "std = jnp.broadcast_to(self.std, (self.dim,))\n        e = x", False),
-    ("M39 energy score uses L1 norm", "metrics.py", "jnp.linalg.norm(ensemble - truth[..., None, :], axis=-1).mean(-1)", "jnp.abs(ensemble - truth[..., None, :]).sum(-1).mean(-1)", False),
+    ("M39 energy score uses L1 norm", "metrics.py", "_norm(ensemble - truth[..., None, :]).mean(-1)", "jnp.abs(ensemble - truth[..., None, :]).sum(-1).mean(-1)", False),
     ("M40 simulate ignores x0", "ssm.py", "x0 = self.sample_initial(k_init) if x0 is None else jnp.asarray(x0)", "x0 = self.sample_initial(k_init)", False),
     ("M41 Multiplicative mean ignores scale", "conditional.py", "return jnp.exp(self.log_scale(x)) * self.noise.loc", "return self.noise.loc + 0.0 * self.log_scale(x)", False),
     ("M42 PointMass covariance not zero", "laws.py", "return jnp.zeros((self.dim, self.dim))", "return jnp.eye(self.dim)", False),
@@ -121,6 +121,9 @@ def main(args: list[str]) -> int:
         i = args.index("-j")
         jobs = int(args[i + 1])
         args = args[:i] + args[i + 2:]
+    unknown = set(args) - {m[0].split()[0] for m in MUTANTS}
+    if unknown:
+        raise SystemExit(f"unknown mutant ids {sorted(unknown)}; ids are M01..M{len(MUTANTS):02d} (case-sensitive)")
     mutants = [m for m in MUTANTS if not args or m[0].split()[0] in args]
     survivors = []
     # Each mutant runs its suite in a subprocess on its own copy, so threads suffice.

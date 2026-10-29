@@ -69,10 +69,21 @@ def check_positive(value, name: str) -> None:
             raise ValueError(f"{name} must be positive and finite, got {value}")
 
 
+def is_int(value) -> bool:
+    """A Python or NumPy integer; ``bool`` is excluded although Python treats ``True`` as 1."""
+    return isinstance(value, (int, np.integer)) and not isinstance(value, bool)
+
+
 def check_positive_int(value, name: str) -> None:
-    """Raise unless ``value`` is a positive integer: a size, a lag, or a loop count (``bool`` excluded)."""
-    if isinstance(value, bool) or not isinstance(value, (int, np.integer)) or value < 1:
+    """Raise unless ``value`` is a positive integer: a size, a lag, or a loop count."""
+    if not is_int(value) or value < 1:
         raise ValueError(f"{name} must be a positive integer, got {value!r}")
+
+
+def check_nonnegative_int(value, name: str) -> None:
+    """Raise unless ``value`` is an integer ``>= 0``: a step count that may be zero."""
+    if not is_int(value) or value < 0:
+        raise ValueError(f"{name} must be a nonnegative integer, got {value!r}")
 
 
 def per_component(obj, name: str, dim: int) -> None:
@@ -81,21 +92,39 @@ def per_component(obj, name: str, dim: int) -> None:
     A scalar is broadcast to ``(dim,)``, so a law's ``loc`` or ``scale`` always
     has the state's trailing shape; anything else must end in ``dim``. A
     length-1 vector for ``dim > 1`` is rejected rather than silently broadcast.
-    Call it from ``__post_init__`` of a ``jax_da.struct.dataclass``.
+    ``dim`` itself must be a positive integer, so every law that calls this
+    validates its dimension. Call it from ``__post_init__`` of a
+    ``jax_da.struct.dataclass``.
     """
+    check_positive_int(dim, "dim")
     value = getattr(obj, name)
     shape = np.shape(value)
     if shape == ():
         object.__setattr__(obj, name, jnp.broadcast_to(jnp.asarray(value, dtype=float), (dim,)))
     elif shape[-1] != dim:
         raise ValueError(f"{name} must be a scalar or have trailing shape ({dim},), got shape {shape}")
+    else:
+        object.__setattr__(obj, name, jnp.asarray(value))  # a list would break array arithmetic later
 
 
 def require_map(value, role: str) -> None:
-    """Raise if ``value`` is a plain function (or another callable) instead of a map."""
+    """Raise unless ``value`` is a map: a plain function gets a hint to wrap it with ``Function``."""
     from jax_da.protocols import Map
 
-    if callable(value) and not isinstance(value, Map):
+    if isinstance(value, Map):
+        return
+    if callable(value):
         raise ValueError(f"{role} must be a map with in_dim, dim, and __call__; wrap a plain "
                          f"function with jd.Function(fn, in_dim, dim)")
+    raise ValueError(f"{role} must be a map with in_dim, dim, and __call__, got {type(value).__name__}; "
+                     f"wrap a matrix with jd.Linear(matrix)")
+
+
+def require_law(value, role: str) -> None:
+    """Raise unless ``value`` is a law (``dim``, ``sample``, ``log_prob``), for example not an array of stds."""
+    from jax_da.protocols import Law
+
+    if not isinstance(value, Law):
+        raise ValueError(f"{role} must be a law with dim, sample(key, shape), and log_prob(x), got "
+                         f"{type(value).__name__}; for Gaussian noise use jd.Gaussian.isotropic(dim, std)")
 

@@ -4,7 +4,7 @@ import jax
 from jax_da import struct
 from jax import Array
 
-from jax_da._validation import check_event_shape
+from jax_da._validation import check_event_shape, check_positive_int
 from jax_da.dynamics import _exponax
 from jax_da.dynamics._integrate import spin
 from jax_da.geometry import Torus2D
@@ -40,6 +40,8 @@ class KolmogorovFlow:
     dt_inner: float = struct.field(pytree_node=False, default=0.01)
 
     def __post_init__(self):
+        check_positive_int(self.resolution, "resolution")
+        check_positive_int(self.forcing_wavenumber, "forcing_wavenumber")
         _exponax.inner_steps(self.dt, self.dt_inner)
 
     @property

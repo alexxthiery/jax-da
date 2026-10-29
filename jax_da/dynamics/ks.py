@@ -5,7 +5,7 @@ import jax.numpy as jnp
 from jax_da import struct
 from jax import Array
 
-from jax_da._validation import check_event_shape
+from jax_da._validation import check_event_shape, check_positive_int, is_int
 from jax_da.dynamics import _exponax
 from jax_da.dynamics._integrate import spin
 from jax_da.geometry import Ring
@@ -26,7 +26,7 @@ class KuramotoSivashinsky:
         domain_extent: ``L``; the number of unstable modes grows with ``L``.
         dt: Interval between observations; must be a multiple of ``dt_inner``.
         dt_inner: ETDRK step.
-        order: ETDRK order (2 or 4).
+        order: ETDRK order, 1 to 4.
     """
 
     num_points: int = struct.field(pytree_node=False, default=128)
@@ -36,6 +36,10 @@ class KuramotoSivashinsky:
     order: int = struct.field(pytree_node=False, default=2)
 
     def __post_init__(self):
+        check_positive_int(self.num_points, "num_points")
+        # Exponax builds ETDRK0 to ETDRK4; order 0 drops the nonlinear term, so it is not KS.
+        if not (is_int(self.order) and 1 <= self.order <= 4):
+            raise ValueError(f"order must be a positive integer up to 4 (the ETDRK order), got {self.order!r}")
         _exponax.inner_steps(self.dt, self.dt_inner)
 
     @property

@@ -13,7 +13,7 @@ import jax.numpy as jnp
 from jax import Array
 from jax.scipy.stats import norm
 
-from jax_da._validation import check_finite, check_positive
+from jax_da._validation import check_finite, check_positive, is_concrete
 
 
 def _check(ensemble: Array, truth: Array) -> None:
@@ -31,10 +31,21 @@ def rmse(ensemble: Array, truth: Array) -> Array:
     return jnp.sqrt(jnp.mean((ensemble.mean(-2) - truth) ** 2, axis=-1))
 
 
-def spread(ensemble: Array) -> Array:
-    """``sqrt(mean_d Var_n x)`` with the unbiased (``ddof=1``) variance, shape ``(...)``."""
+def _require_two_members(ensemble: Array) -> None:
+    # The unbiased (ddof=1) variance of a single member is NaN.
     if ensemble.ndim < 2 or ensemble.shape[-2] < 2:
         raise ValueError(f"Expected ensemble (..., N, D) with N >= 2, got {tuple(ensemble.shape)}.")
+
+
+def _norm(diff: Array) -> Array:
+    """Euclidean norm over the last axis, with gradient 0 instead of NaN where it is zero."""
+    squared = jnp.sum(diff ** 2, axis=-1)
+    return jnp.where(squared > 0, jnp.sqrt(jnp.where(squared > 0, squared, 1.0)), 0.0)
+
+
+def spread(ensemble: Array) -> Array:
+    """``sqrt(mean_d Var_n x)`` with the unbiased (``ddof=1``) variance, shape ``(...)``."""
+    _require_two_members(ensemble)
     check_finite(ensemble, "ensemble")
     return jnp.sqrt(jnp.mean(jnp.var(ensemble, axis=-2, ddof=1), axis=-1))
 
@@ -52,7 +63,7 @@ def crps(ensemble: Array, truth: Array, fair: bool = False) -> Array:
     _check(ensemble, truth)
     n = ensemble.shape[-2]
     if fair and n < 2:
-        raise ValueError("fair CRPS needs at least two members")
+        raise ValueError(f"fair CRPS needs at least two members, got N = {n}")
     term1 = jnp.mean(jnp.abs(ensemble - truth[..., None, :]), axis=-2)
     # sum_{i,j} |x_i - x_j| = 2 sum_k (2k - n - 1) x_(k) for sorted members x_(1..n).
     weights = (2 * jnp.arange(1, n + 1) - n - 1).astype(ensemble.dtype)
@@ -85,9 +96,9 @@ def energy_score(ensemble: Array, truth: Array) -> Array:
     it equals CRPS when ``D = 1``. Memory is ``O(N^2 D)`` per leading index.
     """
     _check(ensemble, truth)
-    term1 = jnp.linalg.norm(ensemble - truth[..., None, :], axis=-1).mean(-1)
-    diff = ensemble[..., :, None, :] - ensemble[..., None, :, :]
-    term2 = jnp.sqrt(jnp.sum(diff ** 2, axis=-1)).mean((-1, -2))
+    # The pairwise diagonal is exactly zero, and so is a member equal to the truth: _norm keeps grad finite there.
+    term1 = _norm(ensemble - truth[..., None, :]).mean(-1)
+    term2 = _norm(ensemble[..., :, None, :] - ensemble[..., None, :, :]).mean((-1, -2))
     return term1 - 0.5 * term2
 
 
@@ -98,7 +109,7 @@ def coverage(ensemble: Array, truth: Array, level: float = 0.9) -> Array:
     quantiles of the members, with linear interpolation.
     """
     _check(ensemble, truth)
-    if not 0 < level < 1:
+    if is_concrete(level) and not 0 < level < 1:
         raise ValueError(f"level must lie in (0, 1), got {level}")
     lower = jnp.quantile(ensemble, (1 - level) / 2, axis=-2)
     upper = jnp.quantile(ensemble, (1 + level) / 2, axis=-2)
@@ -113,6 +124,7 @@ def spread_skill_ratio(ensemble: Array, truth: Array) -> Array:
     ``N`` (Fortin et al. 2014). Below 1: under-dispersed; above 1: over-dispersed.
     """
     _check(ensemble, truth)
+    _require_two_members(ensemble)
     n = ensemble.shape[-2]
     var = jnp.mean(jnp.var(ensemble, axis=-2, ddof=1))
     mse = jnp.mean((ensemble.mean(-2) - truth) ** 2)

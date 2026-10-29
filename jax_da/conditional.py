@@ -19,7 +19,7 @@ from jax_da import struct
 from jax import Array
 from jax.scipy.special import gammaln
 
-from jax_da._validation import check_event_shape, check_positive_int, is_concrete, require_map
+from jax_da._validation import check_event_shape, check_positive_int, is_concrete, require_law, require_map
 
 
 @struct.dataclass
@@ -39,8 +39,10 @@ class Additive:
 
     def __post_init__(self):
         require_map(self.map, "Additive map")
-        if self.noise is not None and self.noise.dim != self.map.dim:
-            raise ValueError(f"noise.dim={self.noise.dim} != map.dim={self.map.dim}")
+        if self.noise is not None:
+            require_law(self.noise, "Additive noise")
+            if self.noise.dim != self.map.dim:
+                raise ValueError(f"noise.dim={self.noise.dim} != map.dim={self.map.dim}")
 
     @property
     def in_dim(self) -> int:
@@ -86,6 +88,7 @@ class Multiplicative:
 
     def __post_init__(self):
         require_map(self.log_scale, "Multiplicative log_scale")
+        require_law(self.noise, "Multiplicative noise")
         if self.noise.dim != self.log_scale.dim:
             raise ValueError(f"noise.dim={self.noise.dim} != log_scale.dim={self.log_scale.dim}")
 
@@ -145,8 +148,9 @@ class Poisson:
         check_event_shape(out, (self.dim,), "out")
         if is_concrete(out):
             counts = np.asarray(out)
-            if not (np.all(counts >= 0) and np.all(counts == np.round(counts))):
-                raise ValueError("Poisson counts must be nonnegative integers")
+            bad = counts[(counts < 0) | (counts != np.round(counts))]
+            if bad.size:
+                raise ValueError(f"Poisson counts must be nonnegative integers, got {bad[:5].tolist()}")
         log_rate = self.log_rate(x)
         return (out * log_rate - jnp.exp(log_rate) - gammaln(out + 1.0)).sum(-1)
 

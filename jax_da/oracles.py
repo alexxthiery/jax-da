@@ -2,11 +2,11 @@
 
 A ``StateSpaceModel`` is linear-Gaussian when its transition and observation
 are ``Additive`` with a ``Linear`` or ``Selector`` map and ``Gaussian`` (or
-``Embedded`` Gaussian, or no) noise, and its initial law is ``Gaussian`` or
-``PointMass``. ``Lagged`` transitions, ``Precomposed`` observations with a linear
-map, and ``History`` initial laws built from such parts are accepted too, so
-``delayed`` linear-Gaussian models are solved exactly. Affine
-offsets (``Linear.offset`` and a noise ``loc``) are allowed. For such a model
+``Embedded`` Gaussian, or no) noise, and its initial law is ``Gaussian``,
+``Embedded`` Gaussian, or ``PointMass``. ``Lagged`` transitions, ``Precomposed``
+observations with a linear map, and ``History`` initial laws built from such
+parts are accepted too, so ``delayed`` linear-Gaussian models are solved exactly.
+Affine offsets (``Linear.offset`` and a noise ``loc``) are allowed. For such a model
 the filtering and smoothing distributions are Gaussian and the Kalman
 recursions compute them exactly.
 Use float64 (``jax_enable_x64``) when comparing a method against the oracle.
@@ -165,7 +165,8 @@ class KalmanOracle:
         """Kalman filter over ``y_1..y_T``, shape ``(T, p)``.
 
         Raises:
-            ValueError: If ``observations`` is not ``(T, p)`` or (outside ``jit``) not finite.
+            ValueError: If ``observations`` is not ``(T, p)``, or (outside ``jit``) if
+                they are not finite or an innovation covariance is singular.
         """
         p = self.H.shape[-2]
         if observations.ndim != 2 or observations.shape[-1] != p:
@@ -190,6 +191,9 @@ class KalmanOracle:
 
         init = (self.m0, self.P0, jnp.zeros((), dtype=self.m0.dtype))
         (_, _, log_ev), (means, covs, pm, pc) = jax.lax.scan(step, init, observations)
+        if is_concrete(log_ev) and not bool(jnp.isfinite(log_ev)):
+            raise ValueError("filter failed: an innovation covariance H P H^T + R is singular (no observation "
+                             "noise and a degenerate predicted covariance?); add observation noise or uncertainty")
         return FilterResult(means=means, covs=covs, predicted_means=pm, predicted_covs=pc, log_evidence=log_ev)
 
     def smooth(self, observations: Array) -> SmootherResult:

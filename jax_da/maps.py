@@ -16,7 +16,7 @@ import numpy as np
 from jax_da import struct
 from jax import Array
 
-from jax_da._validation import check_event_shape, check_finite, check_positive_int, per_component, require_map
+from jax_da._validation import check_event_shape, check_finite, check_positive_int, is_int, per_component, require_map
 
 
 @struct.dataclass
@@ -35,6 +35,7 @@ class Linear:
         if np.ndim(self.matrix) < 2:
             raise ValueError(f"matrix must have shape (..., dim, in_dim), got shape {np.shape(self.matrix)}")
         check_finite(self.matrix, "matrix")
+        object.__setattr__(self, "matrix", jnp.asarray(self.matrix))  # a list has no .shape
         per_component(self, "offset", self.dim)
         check_finite(self.offset, "offset")
 
@@ -90,10 +91,11 @@ class Selector:
     indices: tuple[int, ...] = struct.field(pytree_node=False)
 
     def __post_init__(self):
+        check_positive_int(self.in_dim, "in_dim")
         idx = np.asarray(self.indices)
         if idx.ndim != 1 or idx.size == 0:
             raise ValueError(f"indices must be a nonempty 1D sequence, got {self.indices}")
-        if not all(isinstance(i, (int, np.integer)) and not isinstance(i, bool) for i in self.indices):
+        if not all(is_int(i) for i in self.indices):
             raise ValueError(f"indices must be integers, got {self.indices}")
         if idx.min() < 0 or idx.max() >= self.in_dim:
             raise ValueError(f"indices must lie in [0, {self.in_dim}), got {self.indices}")
@@ -146,8 +148,8 @@ class Elementwise:
         require_map(self.base, "Elementwise base")
         if self.kind not in ELEMENTWISE_KINDS:
             raise ValueError(f"kind must be one of {ELEMENTWISE_KINDS}, got {self.kind!r}")
-        if self.kind == "polynomial" and (self.degree < 1 or self.degree % 2 == 0):
-            raise ValueError(f"degree must be a positive odd integer, got {self.degree}")
+        if self.kind == "polynomial" and not (is_int(self.degree) and self.degree >= 1 and self.degree % 2 == 1):
+            raise ValueError(f"degree must be a positive odd integer, got {self.degree!r}")
 
     @property
     def in_dim(self) -> int:
@@ -187,6 +189,10 @@ class Function:
     fn: Callable[[Array], Array] = struct.field(pytree_node=False)
     in_dim: int = struct.field(pytree_node=False)
     dim: int = struct.field(pytree_node=False)
+
+    def __post_init__(self):
+        check_positive_int(self.in_dim, "in_dim")
+        check_positive_int(self.dim, "dim")
 
     def __call__(self, x: Array) -> Array:
         check_event_shape(x, (self.in_dim,))

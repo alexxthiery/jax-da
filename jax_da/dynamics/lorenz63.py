@@ -5,7 +5,7 @@ import jax.numpy as jnp
 from jax_da import struct
 from jax import Array
 
-from jax_da._validation import check_event_shape, check_positive_int
+from jax_da._validation import check_event_shape, check_finite, check_positive, check_positive_int
 from jax_da.dynamics._integrate import rk4, spin
 from jax_da.geometry import Unstructured
 
@@ -30,6 +30,9 @@ class Lorenz63:
     substeps: int = struct.field(pytree_node=False, default=5)
 
     def __post_init__(self):
+        check_positive(self.dt, "dt")
+        for name in ("sigma", "rho", "beta"):
+            check_finite(getattr(self, name), name)
         check_positive_int(self.substeps, "substeps")
 
     @property

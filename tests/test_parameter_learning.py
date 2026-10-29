@@ -63,8 +63,8 @@ def test_oracle_evidence_gradient_points_to_the_true_noise_level():
     assert float(score(0.3)) > 0 > float(score(0.8))
 
 
-# (preset, parameter, value, other keyword arguments); every continuous parameter of the presets
-# that have a transition density. Sizes are reduced to keep the suite fast.
+# (preset, parameter, value, other keyword arguments): every continuous preset argument except the
+# static ones listed in docs/parameter_learning.md. Sizes are reduced to keep the suite fast.
 CASES = [
     ("linear_gaussian", "obs_std", 0.5, {}),
     ("linear_gaussian", "model_error_std", 0.3, {}),
@@ -81,9 +81,12 @@ CASES = [
     ("advection_diffusion", "noise_length", 10.0, {"grid_shape": (32,), "obs_every": 4}),
     ("advection_diffusion", "model_error_std", 0.2, {"grid_shape": (32,), "obs_every": 4}),
     ("advection_diffusion", "dt", 1.0, {"grid_shape": (8, 8), "obs_every": 4}),
+    ("advection_diffusion", "obs_std", 0.5, {"grid_shape": (32,), "obs_every": 4}),
+    ("advection_diffusion", "nugget", 0.01, {"grid_shape": (32,), "obs_every": 4}),
     ("integrated_random_walk", "dt", 0.7, {"order": 3}),
     ("integrated_random_walk", "noise_std", 1.3, {"order": 3}),
     ("integrated_random_walk", "obs_std", 1.0, {"order": 3}),
+    ("integrated_random_walk", "initial_std", 1.0, {"order": 3}),
     ("stochastic_volatility", "phi", 0.98, {"dim": 2}),
     ("stochastic_volatility", "sigma", 0.15, {"dim": 2}),
     ("stochastic_volatility", "beta", 0.8, {"dim": 2}),
@@ -96,21 +99,40 @@ CASES = [
     ("quadratic_observation", "obs_std", 0.1, {}),
     ("lorenz63", "obs_std", 2 ** 0.5, {"model_error_std": 0.1, "n_spinup": 50}),
     ("lorenz63", "model_error_std", 0.1, {"n_spinup": 50}),
+    ("lorenz63", "initial_std", 1.0, {"model_error_std": 0.1, "n_spinup": 50}),
     ("lorenz96", "forcing", 8.0, {"dim": 8, "model_error_std": 0.1, "n_spinup": 20}),
     ("lorenz96", "model_error_std", 0.1, {"dim": 8, "n_spinup": 20}),
     ("lorenz96", "obs_std", 1.0, {"dim": 8, "model_error_std": 0.1, "n_spinup": 20}),
+    ("lorenz96", "dt", 0.05, {"dim": 8, "model_error_std": 0.1, "n_spinup": 20}),
+    ("lorenz96", "initial_std", 1.0, {"dim": 8, "model_error_std": 0.1, "n_spinup": 20}),
+    ("lorenz96_two_scale", "dt", 0.05, {"n_slow": 4, "n_fast": 4, "n_spinup": 5}),
+    ("lorenz96_two_scale", "forcing", 20.0, {"n_slow": 4, "n_fast": 4, "n_spinup": 5}),
+    ("lorenz96_two_scale", "obs_std", 1.0, {"n_slow": 4, "n_fast": 4, "n_spinup": 5}),
+    ("lorenz96_two_scale", "initial_std", 0.5, {"n_slow": 4, "n_fast": 4, "n_spinup": 5}),
+]
+# Exponax-backed presets on small grids; only their stds are continuous arguments.
+PDE_CASES = [
+    ("kuramoto_sivashinsky", "obs_std", 0.7, {"num_points": 32, "model_error_std": 0.1, "n_spinup": 5}),
+    ("kuramoto_sivashinsky", "model_error_std", 0.1, {"num_points": 32, "n_spinup": 5}),
+    ("kuramoto_sivashinsky", "initial_std", 0.1, {"num_points": 32, "model_error_std": 0.1, "n_spinup": 5}),
+    ("kolmogorov", "obs_std", 0.1, {"resolution": 16, "obs_per_side": 4, "n_spinup": 5}),
+    ("kolmogorov", "model_error_std", 0.2, {"resolution": 16, "obs_per_side": 4, "n_spinup": 5}),
+    ("kolmogorov", "initial_std", 0.1, {"resolution": 16, "obs_per_side": 4, "n_spinup": 5}),
 ]
 
 
-@pytest.mark.parametrize("preset, name, value, kwargs", CASES, ids=[f"{c[0]}-{c[1]}" for c in CASES])
+@pytest.mark.parametrize("preset, name, value, kwargs",
+                         CASES + [pytest.param(*case, marks=pytest.mark.pde) for case in PDE_CASES],
+                         ids=[f"{c[0]}-{c[1]}" for c in CASES + PDE_CASES])
 def test_jitted_parameter_gradient_matches_finite_differences(preset, name, value, kwargs):
     build = getattr(problems, preset)
     traj = build(**kwargs).simulate(KEY, 4)
 
     def log_joint(v):
         m = build(**kwargs, **{name: v})
-        total = (m.log_likelihood(traj.observations, traj.states).sum()
-                 + m.log_transition_density(traj.states[1:], traj.states[:-1]).sum())
+        total = m.log_likelihood(traj.observations, traj.states).sum()
+        if m.transition.noise is not None:  # a deterministic transition has no density
+            total = total + m.log_transition_density(traj.states[1:], traj.states[:-1]).sum()
         if isinstance(m.initial, jd.Gaussian):  # PointMass and Embedded have no density
             total = total + m.log_initial_density(traj.initial)
         return total

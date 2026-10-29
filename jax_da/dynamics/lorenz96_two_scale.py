@@ -5,8 +5,9 @@ import jax.numpy as jnp
 from jax_da import struct
 from jax import Array
 
-from jax_da._validation import check_event_shape, check_positive_int
+from jax_da._validation import check_event_shape, check_finite, check_positive, check_positive_int
 from jax_da.dynamics._integrate import rk4, spin
+from jax_da.dynamics.lorenz96 import lorenz96_rhs
 from jax_da.geometry import Unstructured
 
 
@@ -41,7 +42,13 @@ class Lorenz96TwoScale:
     substeps: int = struct.field(pytree_node=False, default=50)
 
     def __post_init__(self):
+        check_positive_int(self.n_slow, "n_slow")
+        check_positive_int(self.n_fast, "n_fast")
         check_positive_int(self.substeps, "substeps")
+        for name in ("dt", "time_scale_c", "amplitude_b"):  # b and c divide the coupling
+            check_positive(getattr(self, name), name)
+        for name in ("forcing", "coupling_h"):
+            check_finite(getattr(self, name), name)
 
     @property
     def dim(self) -> int:
@@ -57,7 +64,7 @@ class Lorenz96TwoScale:
         h, c, b = self.coupling_h, self.time_scale_c, self.amplitude_b
         coupling = h * c / b
         y_sum = Y.reshape(Y.shape[:-1] + (K, self.n_fast)).sum(-1)
-        dX = (jnp.roll(X, -1, -1) - jnp.roll(X, 2, -1)) * jnp.roll(X, 1, -1) - X + self.forcing - coupling * y_sum
+        dX = lorenz96_rhs(X, self.forcing) - coupling * y_sum
         dY = (c * b * jnp.roll(Y, -1, -1) * (jnp.roll(Y, 1, -1) - jnp.roll(Y, -2, -1)) - c * Y
               + coupling * jnp.repeat(X, self.n_fast, axis=-1))
         return jnp.concatenate([dX, dY], axis=-1)
