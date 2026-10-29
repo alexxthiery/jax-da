@@ -1,6 +1,8 @@
-"""Documentation: links resolve, every doc page is reachable from the README."""
+"""Documentation: links resolve, every doc page is reachable from the README, and every example runs."""
 import re
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 LINK = re.compile(r"\]\(([^)#\s]+)")
@@ -24,6 +26,19 @@ def test_every_readme_python_block_runs():
     assert len(blocks) >= 2
     for i, block in enumerate(blocks):
         exec(compile(block, f"README python block {i}", "exec"), {})
+
+
+# Pages whose examples are executed, with extra checks, by their own tests.
+DEDICATED = {"parameter_learning.md", "quadratic_observation.md", "partial_noise.md"}
+PAGES = sorted(p.name for p in (ROOT / "docs").glob("*.md") if "```python" in p.read_text() and p.name not in DEDICATED)
+
+
+@pytest.mark.parametrize("page", PAGES)
+def test_doc_page_python_blocks_run_in_order(page):
+    """A page's blocks share one namespace, so later blocks may use earlier names, but nothing else."""
+    namespace = {}
+    for i, block in enumerate(re.findall(r"```python\n(.*?)```", (ROOT / "docs" / page).read_text(), flags=re.S)):
+        exec(compile(block, f"docs/{page} python block {i}", "exec"), namespace)
 
 
 def test_no_escaped_underscores_in_markdown_math():

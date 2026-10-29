@@ -11,8 +11,11 @@ There is no observation of $x_0$.
 The classical data assimilation model $x_t = \mathcal{M}(x_{t-1}) + \eta_t$, $y_t = h(x_t) + \varepsilon_t$ uses `Additive` for both:
 
 ```python
+import jax
 import jax_da as jd
 
+key = jax.random.PRNGKey(0)
+x_on_attractor = jd.problems.lorenz96().initial.loc    # the preset's spun-up point
 ssm = jd.StateSpaceModel(
     initial=jd.Gaussian.isotropic(40, 1.0, loc=x_on_attractor),
     transition=jd.Additive(jd.Lorenz96(dim=40)),                       # deterministic: no noise
@@ -25,6 +28,11 @@ traj = ssm.simulate(key, 1000)    # traj.initial (D,), traj.states (T, D), traj.
 Other forms swap one law:
 
 ```python
+import jax.numpy as jnp
+
+d, A, b, Q, C = 2, 0.9 * jnp.eye(2), jnp.zeros(2), 0.1 * jnp.eye(2), jnp.ones((2, 2))
+I, log_beta, x0 = jnp.eye(2), jnp.log(0.8), jnp.zeros(2)
+
 jd.Additive(jd.Linear(A, offset=b), jd.Gaussian.full(Q))                  # affine-Gaussian transition
 jd.Multiplicative(jd.Linear(0.5 * I, offset=log_beta), jd.Gaussian.isotropic(d, 1.0))  # y = beta exp(x / 2) eps
 jd.Poisson(jd.Linear(C, offset=b))                                         # counts

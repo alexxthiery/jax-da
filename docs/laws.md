@@ -7,9 +7,9 @@ A law is a probability distribution on $\mathbb{R}^d$: the initial law of a mode
 | Member | Shapes | Meaning |
 |--------|--------|---------|
 | `dim` | | dimension $d$ |
-| `loc` | `()` or `(d,)` | location; the mean for all laws except `Cauchy` (median) |
+| `loc` | `()` or `(d,)` | location; the mean except for `Cauchy` (median); `History` has none |
 | `sample(key, shape=())` | `shape + (d,)` | draws |
-| `log_prob(x)` | `(..., d) -> (...)` | log density; raises for `PointMass` |
+| `log_prob(x)` | `(..., d) -> (...)` | log density; raises for `PointMass` and `Embedded`, and for `History` when a factor has none |
 | `variance()`, `cov()` | `(d,)`, `(d, d)` | raise `NotImplementedError` when the second moment does not exist |
 
 | Law | Construction | Variance |
@@ -20,10 +20,11 @@ A law is a probability distribution on $\mathbb{R}^d$: the initial law of a mode
 | `Laplace` | `Laplace(d, scale, loc=0)` or `Laplace.with_std(d, std)` | $2\, \text{scale}^2$ |
 | `GaussianMixture` | `GaussianMixture(d, std, outlier_prob, outlier_scale, loc=0)` | $\text{std}^2 (1 - p + p\, k^2)$ |
 | `PointMass` | `PointMass(value)` | 0; no density |
-| `Embedded` | `Embedded(law, G)`: the law of $G z$, $z \sim$ `law` | $G \Sigma G^\top$; no density when $G$ has fewer columns than rows |
+| `Embedded` | `Embedded(law, G)`: the law of $G z$, $z \sim$ `law` | $G \Sigma G^\top$; `log_prob` raises (for a square invertible $G$ use `Gaussian.full`) |
 | `History` | `History(initial, transition, L)`: the first $L + 1$ states of a trajectory, newest first | not in closed form (raises); `log_prob` is the chain density |
 
-All laws except `Gaussian.full` are independent across components; `scale`/`std` may be a scalar or a `(d,)` vector.
+`Gaussian.isotropic`, `Gaussian.diagonal`, `StudentT`, `Cauchy`, `Laplace`, and `GaussianMixture` are independent across components; the `scale` of the heavy-tailed laws and the `std` of `GaussianMixture` may be a scalar or a `(d,)` vector.
+`Gaussian.full` rejects a covariance that is not symmetric (up to a round-off tolerance set by its dtype) or not positive definite; a `Gaussian` built directly from `scale_tril` needs a lower-triangular factor.
 Heavy-tailed laws use the textbook `scale`; `with_std` builds one whose standard deviation matches a Gaussian, for comparisons at equal spread.
 `GaussianMixture` is Tukey's contaminated Gaussian: each component is $N(\text{loc}, \text{std}^2)$ with probability $1 - p$ and $N(\text{loc}, (k\, \text{std})^2)$ with probability $p$.
 

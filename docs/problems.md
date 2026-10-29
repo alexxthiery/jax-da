@@ -28,6 +28,18 @@ $A$ is a Gaussian matrix rescaled to `spectral_radius`; $H$ is Gaussian with ent
 
 `stochastic_volatility(dim, phi, sigma, beta, mu)` is independent per component; its likelihood is far from Gaussian in $x$, so Kalman-type methods are not consistent on it, while particle filters are.
 `nonlinear_poisson(state_dim, obs_dim, rho, alpha, q, seed)` builds $B$ (spectral norm at most 1.2), $C$ (entry variance $1/D$), and $b_i = -0.2 + 0.1 \cos i$ as flowsmc does, from `numpy.random.default_rng(seed)`; $\rho$, $\alpha$, $q$ are pytree children, so they can be learned by gradient.
+Its transition map is `jd.TanhSquared(B, rho=0.55, alpha=0.55, offset=0.25)`, $x \mapsto \rho x + \alpha(\tanh^2(Bx) - \text{offset})$, with `offset` a scalar or a `(D,)` vector; all four fields are pytree children.
 
 `advection_diffusion(..., forcing_mask=mask)` restricts the model error to the masked cells (an `Embedded` law); its singular stationary initial law is kept exactly as a low-rank `Embedded` Gaussian.
 `jd.delayed(ssm, L)` builds the delayed-observation version of any preset ([partial_noise.md](partial_noise.md)).
+
+Presets take noise levels, not laws.
+To use another law, `replace` the conditional law that holds it:
+
+```python
+import jax_da as jd
+
+ssm = jd.problems.lorenz96()
+heavy = jd.StudentT.with_std(ssm.obs_dim, 4.0, 1.0)                 # same std as R = I, heavier tails
+ssm_t = ssm.replace(observation=jd.Additive(ssm.observation.map, heavy))
+```

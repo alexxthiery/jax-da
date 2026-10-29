@@ -16,6 +16,8 @@ Coupling and advection conserve energy: $\frac{d}{dt}\tfrac12(\lVert X \rVert^2 
 Typical use is a structural model-error study: simulate the truth with this model, observe the slow block, and assimilate with `Lorenz96(dim=K)`.
 
 ```python
+import jax_da
+
 truth = jax_da.problems.lorenz96_two_scale()          # K = 8, J = 32, F = 20, h = 1, c = b = 10
 forecast_model = jax_da.Lorenz96(dim=8, forcing=20.0)
 ```

@@ -3,7 +3,7 @@
 Some models are hard for particle methods for a structural reason: the observations measure directions of the state that the current transition does not randomize.
 Fresh noise reaches those directions only after several transitions, so a filter can only select among particles by randomness they inherited, not adjust the randomness it just drew.
 
-For a linear model $x_t = A x_{t-1} + G \varepsilon_t$, $y_t = H x_t + \eta_t$, noise injected $k$ steps ago acts on the observation through $H A^k G$.
+For a linear model $x_t = A x_{t-1} + G \eta_t$, $y_t = H x_t + \varepsilon_t$, noise injected $k$ steps ago acts on the observation through $H A^k G$.
 The models below have $H A^k G = 0$ (or tiny) for the first few $k$, while the observation is informative.
 jax-da provides the models, not inference algorithms; the linear-Gaussian ones keep exact answers through `KalmanOracle`.
 
@@ -21,8 +21,9 @@ Singular noise is always explicit: `Gaussian.full` still rejects a singular cova
 
 ## Delayed observation of any model
 
-`jd.delayed(ssm, L)` makes $y_t$ observe $x_{t-L}$: the state is $u_t = (x_t, \dots, x_{t-L})$, the newest block evolves by the base transition, the others shift, and the base observation is applied to the oldest block.
-Since the oldest block of $u_t$ is the base state $x_t$, the filtering law of that block given $y_{1:t}$ equals the base filter; for linear-Gaussian bases `KalmanOracle` computes it exactly.
+`jd.delayed(ssm, L)` makes each observation see the state $L$ steps older than the newest one.
+In the base model's time indexing the state is $u_t = (x_{t+L}, \dots, x_t)$, newest block first: the newest block evolves by the base transition, the others shift, and the base observation is applied to the oldest block $x_t$.
+So $y_t$ has exactly the law of the base model's $y_t$, and the filtering law of the oldest block given $y_{1:t}$ equals the base filter; for linear-Gaussian bases `KalmanOracle` computes it exactly.
 
 ```python
 import jax
@@ -38,7 +39,7 @@ f = jd.KalmanOracle.from_ssm(exact).filter(exact.simulate(jax.random.PRNGKey(1),
 
 ## Integrated random walks
 
-`jd.problems.integrated_random_walk(order, discretization)` observes the position of a Brownian motion integrated `order - 1` times (`order=2`: constant velocity).
+`jd.problems.integrated_random_walk(order=..., discretization=...)` observes the position of a Brownian motion integrated `order - 1` times (`order=2`: constant velocity).
 With `discretization="euler"` the noise enters only the highest derivative, so $H A^k G = 0$ exactly for $k <$ `order - 1`; with `"exact"` the covariance is full rank but $H Q H^\top = O(\Delta^{2n-1})$, the same geometry hidden as anisotropy.
 
 ## Localized forcing with remote sensors

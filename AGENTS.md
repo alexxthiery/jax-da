@@ -24,9 +24,21 @@ python -m pytest -m pde
 # Mutation check, only when the maintainer asks for one (one test-suite run per mutant)
 python tools/mutate.py -j 8
 
-# Editable install (needed to run examples/ directly)
+# Editable install (needed to run examples/ or any script outside the repo; or set PYTHONPATH=<repo>)
 pip install -e '.[dev,pde]'
 ```
+
+## Where to start
+
+| Task | Start from |
+|------|------------|
+| Add a dynamics, map, law, conditional law, or preset | [CONTRIBUTING.md](CONTRIBUTING.md) (one checklist each) |
+| Define a model from plain JAX functions | [docs/function_models.md](docs/function_models.md) |
+| Exact answers for a linear-Gaussian model | [docs/kalman_oracle.md](docs/kalman_oracle.md) |
+| Learn a model parameter by gradient | [docs/parameter_learning.md](docs/parameter_learning.md) |
+| Choose or harden a benchmark | [docs/benchmark_selection.md](docs/benchmark_selection.md), [docs/partial_noise.md](docs/partial_noise.md) |
+| Score an ensemble | [docs/metrics.md](docs/metrics.md) |
+| Write an algorithm against the interface | `examples/` (particle filter, EnKF) |
 
 ## Architecture
 
@@ -58,11 +70,11 @@ The package never contains an assimilation algorithm; algorithms belong in `exam
 ## Code conventions
 
 - One object per file in `jax_da/dynamics/`; `jax_da/__init__.py` re-exports the public API.
-- Objects are `jax_da.struct.dataclass`. Numeric parameters are pytree children; sizes, modes, and `dt` loop counts are `struct.field(pytree_node=False)`.
+- Objects are `jax_da.struct.dataclass`. Numeric parameters are pytree children; sizes, modes, and loop counts are `struct.field(pytree_node=False)`.
 - Fail early and loud: every mistake raises `ValueError` with a message naming it; never return NaN or a plausible wrong answer. Shapes are checked always; values (`check_positive`, `check_finite`, symmetry, counts) when `is_concrete`, that is outside `jit`. Add each new check to `tests/test_fail_loud.py` with a `match=` on its message.
 - Validation lives in `__post_init__`, which runs on construction only; JAX rebuilds (gradients, optimizer states) skip it. Read dimensions from trailing axes (`shape[-1]`) and normalize per-component parameters with `per_component`.
 - Write numerics in `jax.numpy` so continuous parameters stay differentiable under `jit`: no NumPy on a parameter, no Python `if` on a parameter value (guard value checks with `is_concrete`). NumPy is for static structure only (sizes, indices, seeded random matrices). Add each new continuous preset argument to `CASES` in `tests/test_parameter_learning.py`.
-- Every public method on states starts with `check_event_shape` (`jax_da/_validation.py`); never reshape or broadcast a malformed input.
+- Every public method on states checks its trailing shape with `check_event_shape` (`jax_da/_validation.py`), directly or through the map it wraps; never reshape or broadcast a malformed input.
 - States are flat `(..., D)`; leading axes are batch axes; structured layouts are described by `geometry`, not by the array shape.
 - Explicit PRNG keys; no global random state.
 - Google-style docstrings with shapes in Args/Returns; comments explain why, not what.

@@ -9,7 +9,7 @@ $$
 with linear drag $\lambda$ (`drag`, negative) and sinusoidal forcing $f$ at wavenumber `forcing_wavenumber` (Exponax `KolmogorovFlowVorticity`).
 Advection, diffusion, and the zero-mean forcing leave the mean vorticity unchanged, so it decays as $e^{\lambda t}$.
 The state is the `resolution x resolution` vorticity flattened row-major (`flat = i * resolution + j`), with `Torus2D` geometry.
-Needs the `pde` extra.
+Needs the `pde` extra (`pip install -e '.[pde]'` from a checkout).
 
 | Field | Default | Kind | Meaning |
 |-------|---------|------|---------|

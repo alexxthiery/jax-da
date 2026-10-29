@@ -4,7 +4,7 @@ State-space models, scoring, and oracles for testing data assimilation algorithm
 
 jax-da simulates benchmark data assimilation problems, exposes their transition and observation densities, scores ensembles against the truth, and computes exact Kalman answers for linear-Gaussian models.
 It contains no assimilation algorithm: you bring the filter, smoother, or sampler, and jax-da provides the models it runs on and the yardsticks it is measured with.
-Everything traces under `jit`, `vmap`, and `grad`.
+Models trace under `jit` and `vmap`, and `grad` differentiates them in every continuous parameter ([the static exceptions](docs/parameter_learning.md#what-is-static)).
 
 ## Installation
 
@@ -24,9 +24,9 @@ ssm = jax_da.problems.lorenz96()                      # D = 40, F = 8, every sit
 traj = ssm.simulate(jax.random.PRNGKey(0), 200)       # traj.states (T, D), traj.observations (T, p)
 
 # An algorithm uses the model's methods, batched over ensemble members ...
-key = jax.random.PRNGKey(1)
-ensemble = ssm.sample_initial(key, (40,))              # (N, D) draws of x_0
-forecast = ssm.sample_transition(key, ensemble)        # (N, D) draws of x_1 | x_0
+k_init, k_forecast, k_run = jax.random.split(jax.random.PRNGKey(1), 3)   # one key per random draw
+ensemble = ssm.sample_initial(k_init, (40,))           # (N, D) draws of x_0
+forecast = ssm.sample_transition(k_forecast, ensemble) # (N, D) draws of x_1 | x_0
 log_w = ssm.log_likelihood(traj.observations[0], forecast)   # (N,) log p(y_1 | x_1)
 
 # ... and any (T, N, D) ensemble is scored the same way; here a free run without assimilation.
@@ -34,7 +34,7 @@ def step(members, k):
     members = ssm.sample_transition(k, members)
     return members, members
 
-_, free_run = jax.lax.scan(step, ensemble, jax.random.split(key, 200))
+_, free_run = jax.lax.scan(step, ensemble, jax.random.split(k_run, 200))
 print(jax_da.metrics.rmse(free_run, traj.states).mean())
 ```
 
@@ -66,6 +66,7 @@ Shapes are checked everywhere; values are checked whenever they are concrete, th
 
 | Method | Shapes | Returns |
 |--------|--------|---------|
+| `state_dim`, `obs_dim` | `int` | $D$ and $p$ |
 | `sample_initial(key, shape=())` | `shape + (D,)` | draws of $x_0$ |
 | `log_initial_density(x0)` | `-> (...)` | $\log p(x_0)$ |
 | `mean_transition(x)` | `(..., D) -> (..., D)` | $E[x_{t+1} \mid x_t]$ |
@@ -82,7 +83,7 @@ The model is built from three kinds of object, each usable on its own and each d
 | Kind | Members | Built-ins | Docs |
 |------|---------|-----------|------|
 | Map $\mathbb{R}^m \to \mathbb{R}^n$ | `in_dim` ($m$), `dim` ($n$), `map(x)` | `Linear` (affine), `Selector`, `Elementwise`, `Function` (any JAX function), and the dynamics below | [docs/maps.md](docs/maps.md) |
-| Law on $\mathbb{R}^d$ | `dim`, `loc`, `sample`, `log_prob`, `cov` | `Gaussian` (isotropic, diagonal, full), `StudentT`, `Cauchy`, `Laplace`, `GaussianMixture`, `PointMass`, `Embedded` (noise on a subspace), `History` | [docs/laws.md](docs/laws.md) |
+| Law on $\mathbb{R}^d$ | `dim`, `sample`, `log_prob`; most built-ins add `loc`, `cov` | `Gaussian` (isotropic, diagonal, full), `StudentT`, `Cauchy`, `Laplace`, `GaussianMixture`, `PointMass`, `Embedded` (noise on a subspace), `History` | [docs/laws.md](docs/laws.md) |
 | Conditional law | `in_dim`, `dim`, `sample(key, x)`, `log_prob(out, x)`, `mean(x)` | `Additive` ($f(x) + \varepsilon$), `Multiplicative` ($e^{g(x)} \odot \varepsilon$), `Poisson`, `Precomposed`, `Lagged` | [docs/laws.md](docs/laws.md#conditional-laws) |
 
 ## Dynamics
@@ -98,7 +99,7 @@ The model is built from three kinds of object, each usable on its own and each d
 
 Each is a map over one interval with a `geometry`; the chaotic ones add `initial_condition(key)` and `spinup(x, n_steps)`.
 Linear dynamics are `Linear`, and any JAX function is `Function` ([docs/function_models.md](docs/function_models.md)).
-`geometry.distances(indices)` gives the distances localized methods need.
+`geometry.distances(indices)` gives the distances localized methods need ([docs/geometry.md](docs/geometry.md)).
 
 ## Presets
 

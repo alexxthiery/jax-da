@@ -23,10 +23,11 @@ On an even grid the Nyquist mode $\cos(\pi i)$ has no sine partner, and translat
 The model error $\eta_t \sim N(0, Q)$ is translation invariant with spectrum
 
 $$
-q_k \propto (1 - \nu)\, e^{-\lvert k \rvert^2 \ell^2 / 2} + \nu,
+q_k = \sigma^2 \left( (1 - \nu)\, \frac{g_k}{\bar g} + \nu \right), \qquad g_k = e^{-\lvert k \rvert^2 \ell^2 / 2},
 $$
 
-a squared-exponential correlation of length $\ell$ (`noise_length`) plus a white fraction $\nu$ (`nugget`) that keeps $Q$ well conditioned, scaled to marginal std `model_error_std`.
+where $\bar g$ is the mean of $g_k$ over all modes: a squared-exponential correlation of length $\ell$ (`noise_length`) plus a white fraction $\nu$ (`nugget`) that keeps $Q$ well conditioned.
+The spectrum has mean $\sigma^2$, so the marginal std is exactly $\sigma$ (`model_error_std`) and $\nu$ is exactly the white fraction of the variance.
 
 With damping $\lambda > 0$ the model has a stationary law $N(0, \Sigma)$, $\Sigma = A \Sigma A^\top + Q$, whose spectrum is $q_k / (1 - \lvert a_k \rvert^2)$.
 The truth starts from it, so trajectories are in statistical equilibrium from $t = 0$ and need no spin-up.

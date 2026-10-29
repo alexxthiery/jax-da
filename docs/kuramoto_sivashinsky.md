@@ -10,7 +10,7 @@ Integrated with Exponax's exponential time-differencing Runge-Kutta scheme: the 
 The conservative form preserves the spatial mean of $u$.
 The number of unstable modes grows with $L$; $L = 32\pi$ with 128 points is spatio-temporally chaotic.
 The state is the field on `num_points` equispaced points, with `Ring` geometry.
-Needs the `pde` extra (`pip install 'jax-da[pde]'`).
+Needs the `pde` extra (`pip install -e '.[pde]'` from a checkout).
 
 | Field | Default | Kind | Meaning |
 |-------|---------|------|---------|
@@ -18,7 +18,7 @@ Needs the `pde` extra (`pip install 'jax-da[pde]'`).
 | `domain_extent` | $32\pi$ | static | $L$ |
 | `dt` | 1.0 | static | interval between observations, a multiple of `dt_inner` |
 | `dt_inner` | 0.25 | static | solver step |
-| `order` | 2 | static | ETDRK order (2 or 4) |
+| `order` | 2 | static | ETDRK order, 1 to 4 |
 
 All fields are static because they define the spectral stepper, which is built once per configuration and cached.
 

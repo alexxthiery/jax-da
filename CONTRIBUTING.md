@@ -13,11 +13,26 @@ For a one-off model, wrap a JAX function with `Function` (see `docs/function_mod
 2. Export it from `jax_da/dynamics/__init__.py` and `jax_da/__init__.py`.
 3. Add it to `MAPS` in `tests/test_interface.py`, and add tests with at least one check against an independent reference: a conservation law or energy budget, a fixed point, a hand-computed right-hand side, or a published statistic.
 4. Write `docs/<name>.md` (equations, field table, references) and add a row to the README table.
-5. If the literature has a standard setting, add a preset to `jax_da/problems.py` and `docs/problems.md`.
+5. To ship a ready-made model, add a preset (below).
 
 ## Adding a map, law, or conditional law
 
-Follow the existing classes in `maps.py`, `laws.py`, or `conditional.py`, add the object to `MAPS`, `LAWS`, or `CONDITIONAL` in `tests/test_interface.py`, and test `log_prob` against SciPy or a map against hand values and finite differences.
+1. Follow the existing classes in `maps.py`, `laws.py`, or `conditional.py`: a `jax_da.struct.dataclass` satisfying the contract in `jax_da/protocols.py`, validated in `__post_init__`, with numerics in `jax.numpy`.
+2. Export it from `jax_da/__init__.py`.
+3. Add it to `MAPS`, `LAWS`, or `CONDITIONAL` and to the public set in `test_every_public_component_is_covered` (`tests/test_interface.py`); test `log_prob` against SciPy, or a map against hand values and finite differences.
+4. Add each validation to `tests/test_fail_loud.py`.
+5. Add a row to the table in `docs/laws.md` or `docs/maps.md`, and name the object in the README component table.
+6. If `KalmanOracle` should accept it (a linear map or a Gaussian law), extend `jax_da/oracles.py` and test it in `tests/test_oracles.py` against brute-force conditioning of the joint Gaussian.
+
+## Adding a preset
+
+A preset is a function in `jax_da/problems.py` that returns a `StateSpaceModel` with documented settings: a standard setting from the literature (cite it), or a textbook or diagnostic construction stated as such (`quadratic_observation` is one).
+
+1. Take sizes and noise levels as keyword arguments with documented defaults; validate sizes with `check_positive_int` and scales with `check_positive`; draw any random matrix from `numpy.random.default_rng(seed)`.
+2. Name the static arguments (sizes, modes, solver settings, seeds) in the docstring; continuous arguments must be differentiable.
+3. Add a row to the table in `docs/problems.md` and the name to the README preset list.
+4. In `tests/test_problems.py`, check the documented settings exactly (matrices, observation network, noise levels) and one statistical property (stationarity or climatology).
+5. Add each continuous argument to `CASES` in `tests/test_parameter_learning.py`, each size to `SIZES` in `tests/test_fail_loud.py`, and each other check to `tests/test_fail_loud.py`.
 
 ## Tests
 

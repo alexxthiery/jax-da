@@ -9,6 +9,21 @@ $$
 is built from two plain JAX functions, each written for a single state:
 
 ```python
+import jax.numpy as jnp
+import jax_da as jd
+
+D, p = 2, 1
+m0, P0, Q, R = jnp.zeros(D), jnp.eye(D), 0.1 * jnp.eye(D), 0.5 * jnp.eye(p)
+
+
+def F(x):  # a pendulum step: angle and angular velocity
+    return jnp.array([x[0] + 0.1 * x[1], x[1] - 0.1 * jnp.sin(x[0])])
+
+
+def h(x):  # observe the squared angle
+    return x[:1] ** 2
+
+
 ssm = jd.StateSpaceModel(
     initial=jd.Gaussian.full(P0, loc=m0),
     transition=jd.Additive(jd.Function(F, in_dim=D, dim=D), jd.Gaussian.full(Q)),   # F: (D,) -> (D,)

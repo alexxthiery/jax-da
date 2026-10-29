@@ -25,7 +25,7 @@ That does not establish convergence of an assimilation algorithm initialized on 
 
 ## What the update must learn
 
-For a symmetric scalar prior with finite third moment, $\operatorname{Cov}(x,x^2)=0$.
+For a scalar prior symmetric about zero with finite third moment, $\operatorname{Cov}(x,x^2)=0$.
 A population Kalman gain based on this covariance is zero, even though an observation of the square can strongly change the distribution.
 A finite ensemble can have a nonzero sample gain; that sampling fluctuation is not the population Bayesian update.
 
