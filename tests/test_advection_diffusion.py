@@ -111,7 +111,7 @@ def test_forcing_mask_model_is_exact_for_the_oracle_and_buildable_in_float32():
     ssm = problems.advection_diffusion((64,), obs_every=8, forcing_mask=upstream_band())
     f = KalmanOracle.from_ssm(ssm).filter(ssm.simulate(jax.random.PRNGKey(1), 20).observations)
     assert bool(jnp.all(jnp.isfinite(f.covs)))
-    with jax.experimental.enable_x64(False):
+    with (getattr(jax.experimental, "enable_x64", None) or jax.enable_x64)(False):
         problems.advection_diffusion((64,), obs_every=8, forcing_mask=upstream_band())
     # The initial law keeps the singular stationary covariance exactly, as a low-rank law.
     assert isinstance(ssm.initial, jd.Embedded) and ssm.initial.matrix.shape[1] < 64
