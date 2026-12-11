@@ -18,6 +18,21 @@ import numpy as np
 _NUMERIC = (int, float, np.ndarray, np.generic, jax.Array)
 
 
+def real_array(value, name, *, allow_bool=False):
+    """Convert real inputs without silently dropping complex parts or promoting floats."""
+    try:
+        value = jnp.asarray(value)
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"{name} must contain real numbers") from error
+    numeric = jnp.issubdtype(value.dtype, jnp.number)
+    if (not numeric and not (allow_bool and value.dtype == jnp.bool_)) or jnp.iscomplexobj(value):
+        raise ValueError(f"{name} must contain real numbers")
+    check_finite(value, name)
+    if jnp.issubdtype(value.dtype, jnp.floating):
+        return value
+    return value.astype(jnp.result_type(value, 1.0))
+
+
 def check_event_shape(x: jax.Array, event_shape: tuple[int, ...], name: str = "x") -> None:
     """Require the trailing axes of ``x`` to match one event.
 
@@ -69,6 +84,8 @@ def check_positive(value, name: str) -> None:
             raise ValueError(f"{name} must be positive and finite, got {value}")
 
 
+
+
 def is_int(value) -> bool:
     """A Python or NumPy integer; ``bool`` is excluded although Python treats ``True`` as 1."""
     return isinstance(value, (int, np.integer)) and not isinstance(value, bool)
@@ -97,14 +114,14 @@ def per_component(obj, name: str, dim: int) -> None:
     ``jax_da.struct.dataclass``.
     """
     check_positive_int(dim, "dim")
-    value = getattr(obj, name)
+    value = real_array(getattr(obj, name), name)
     shape = np.shape(value)
     if shape == ():
-        object.__setattr__(obj, name, jnp.broadcast_to(jnp.asarray(value, dtype=float), (dim,)))
+        object.__setattr__(obj, name, jnp.broadcast_to(value, (dim,)))
     elif shape[-1] != dim:
         raise ValueError(f"{name} must be a scalar or have trailing shape ({dim},), got shape {shape}")
     else:
-        object.__setattr__(obj, name, jnp.asarray(value))  # a list would break array arithmetic later
+        object.__setattr__(obj, name, value)
 
 
 def require_map(value, role: str) -> None:

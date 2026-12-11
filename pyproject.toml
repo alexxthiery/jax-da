@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "jax-da"
 version = "0.1.0"
-description = "State-space models, scoring, and oracles for testing data assimilation algorithms in JAX"
+description = "State-space models, ensemble analysis baselines, scores, and oracles in JAX"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"

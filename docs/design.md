@@ -2,17 +2,30 @@
 
 jax-da is a library of state-space models for testing data assimilation algorithms in JAX.
 It simulates data, samples and evaluates transition and observation densities, scores ensembles against the truth, and gives exact answers where they exist.
-It contains no assimilation algorithm.
+It also provides standalone standard ensemble analysis updates without coupling the model interface to a filter.
 This page records scope and the decisions behind the interface; the interface itself is in the [README](../README.md), and the component contracts are in `jax_da/protocols.py`.
 
 ## Scope
 
-In: state-space models and their building blocks (maps, laws, conditional laws, geometry), trajectory simulation, presets, ensemble scores, and the Kalman oracle.
+In: state-space models and their building blocks (maps, laws, conditional laws, geometry), trajectory simulation, presets, ensemble scores, the Kalman oracle, and standard ensemble analysis updates.
 
-Out: assimilation algorithms (including baselines), a cycling driver or method protocol, training, plotting, experiment management, and disk caching.
-Examples of algorithms live in `examples/`, outside the package.
+Out: a cycling driver or method protocol, research-specific algorithms, training, plotting, experiment management, and disk caching.
+Examples in `examples/` own their forecast and analysis loops.
 
 ## Decisions
+
+**Standard baselines as plain functions (2026-12-11).** The maintainer expanded the scope to include robust EnKF, ETKF, and LETKF updates, replacing the exclusion of assimilation algorithms.
+Their conventions, optional observation structure, and independent-oracle acceptance criteria are specified in [assimilation.md](assimilation.md).
+No filter hierarchy or cycling protocol is introduced.
+
+**Optional exact local structure.** Gaussian likelihood contributions and explicit local sensor maps support consuming algorithms without changing the core protocols.
+Observation factors describe probability laws and their dependencies; algorithms own neighborhoods, extraction, and taper choices.
+Correlated Gaussian errors remain joint, and arbitrary maps keep conservative full-state dependencies.
+
+**Explicit localization strategies.** LETKF uses observation precision weights, with dense or compact observation neighborhoods.
+The stochastic EnKF can instead form its gain from a tapered state covariance for affine observations.
+These operations have separate arguments and tests; arbitrary distance weights are not assumed to be positive semidefinite covariance tapers.
+Built-in distance tapers use the full support distance as their `cutoff`.
 
 **No driver.** An earlier draft had a cycling driver and a method protocol.
 Any such protocol constrains which algorithms fit (lookahead filters, smoothers, variational windows, learned forecasters), while a library of models constrains none of them.
@@ -55,7 +68,8 @@ NumPy builds only static structure: sizes, indices, and matrices drawn from a se
 **Static PDE parameters.** Kuramoto-Sivashinsky and Kolmogorov parameters define an Exponax spectral stepper, so they are static fields and the stepper is cached per configuration.
 The cache is built under `jax.ensure_compile_time_eval`, so a first build inside `jit` cannot leak tracers.
 
-**Scores comparable across ensemble sizes.** `spread_skill_ratio` includes the $(N+1)/N$ factor and `crps` offers the fair estimator, so calibration and skill do not depend on $N$ by construction.
+**Explicit scoring conventions.** `spread_skill_ratio` includes the $(N+1)/N$ population calibration correction, and `crps` offers a fair estimator under iid sampling.
+Definitions and finite-ensemble limitations are in [metrics.md](metrics.md).
 
 ## Conventions
 

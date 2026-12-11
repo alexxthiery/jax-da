@@ -1,7 +1,7 @@
 # AGENTS.md
 
-State-space models, scoring, and oracles for testing data assimilation algorithms in JAX.
-No assimilation algorithm lives in the package.
+State-space models, scoring, oracles, and standard ensemble analysis baselines in JAX.
+The model interface remains independent of the optional baselines in `jax_da.filters`.
 Read in this order: this file, the [README](README.md) (interface table), `jax_da/protocols.py` (the Map, Law, and ConditionalLaw contracts), [docs/design.md](docs/design.md) (scope and decisions).
 
 ## Quick reference
@@ -25,6 +25,9 @@ export JAX_COMPILATION_CACHE_DIR=~/.cache/jax-da
 # Serial run, for pdb, print output, or a single test
 python -m pytest -n 0 tests/test_laws.py
 
+# Core serial suite when pytest-xdist and optional PDE dependencies are absent
+python -m pytest -o addopts= -m 'not pde'
+
 # Exponax-backed models
 python -m pytest -m pde
 
@@ -46,6 +49,8 @@ pip install -e '.[dev,pde]'
 | Choose or harden a benchmark | [docs/benchmark_selection.md](docs/benchmark_selection.md), [docs/partial_noise.md](docs/partial_noise.md) |
 | Score an ensemble | [docs/metrics.md](docs/metrics.md) |
 | Write an algorithm against the interface | `examples/` (particle filter, EnKF) |
+| Use or change EnKF, ETKF, LETKF, or local observation factors | [docs/assimilation.md](docs/assimilation.md), `tests/test_filters.py`, `tests/test_local_observations.py` |
+| Distance tapers or compact local neighborhoods | [docs/assimilation.md](docs/assimilation.md), `jax_da/localization.py`, `tests/test_localization.py` |
 
 ## Architecture
 
@@ -55,9 +60,12 @@ jax_da/
   protocols.py          Map, Law, ConditionalLaw, Geometry contracts
   struct.py             pytree dataclass (validates on construction, never on JAX rebuilds)
   ssm.py                StateSpaceModel (initial, transition, observation, geometry), Trajectory
-  maps.py               Linear (affine), Selector, Elementwise, Function
+  maps.py               Linear (affine), Selector, Elementwise, Function, LocalMap
   laws.py               Gaussian, StudentT, Cauchy, Laplace, GaussianMixture, PointMass, Embedded, History
   conditional.py        Additive, Multiplicative, Poisson, Precomposed, Lagged
+                        LikelihoodFactor records from Additive.factors
+  filters.py            standalone EnKF, ETKF, LETKF analysis functions
+  localization.py       hard cutoff, Gaspari-Cohn, compact observation neighborhoods
   dynamics/             nonlinear maps, one file each: lorenz63, lorenz96, lorenz96_two_scale,
                         ks, kolmogorov, tanh_squared; _integrate (RK4, spin-up), _exponax (cached steppers)
   geometry.py           Unstructured, Ring, Torus2D
@@ -72,7 +80,8 @@ tests/                  test_interface.py (every object) plus one file per modul
 tools/mutate.py         mutation check of the test suite
 ```
 
-The package never contains an assimilation algorithm; algorithms belong in `examples/` or in consuming projects.
+Cycling, experiment management, and research methods stay in `examples/` or consuming projects.
+The specification and acceptance criteria are in [docs/assimilation.md](docs/assimilation.md).
 
 ## Code conventions
 
@@ -80,6 +89,8 @@ The package never contains an assimilation algorithm; algorithms belong in `exam
 - Objects are `jax_da.struct.dataclass`. Numeric parameters are pytree children; sizes, modes, and loop counts are `struct.field(pytree_node=False)`.
 - Fail early and loud: every mistake raises `ValueError` with a message naming it; never return NaN or a plausible wrong answer. Shapes are checked always; values (`check_positive`, `check_finite`, symmetry, counts) when `is_concrete`, that is outside `jit`. Add each new check to `tests/test_fail_loud.py` with a `match=` on its message.
 - Validation lives in `__post_init__`, which runs on construction only; JAX rebuilds (gradients, optimizer states) skip it. Read dimensions from trailing axes (`shape[-1]`) and normalize per-component parameters with `per_component`.
+- Analysis entry points recheck observation-noise parameters because tree rebuilds can bypass construction checks; an empty local neighborhood must not conceal an invalid noise model.
+- Reviews and audits go in ignored `_reviews/` or `_audits/` folders beside the code they examine; tracked documents must not link to them.
 - Write numerics in `jax.numpy` so continuous parameters stay differentiable under `jit`: no NumPy on a parameter, no Python `if` on a parameter value (guard value checks with `is_concrete`). NumPy is for static structure only (sizes, indices, seeded random matrices). Add each new continuous preset argument to `CASES` in `tests/test_parameter_learning.py`.
 - Every public method on states checks its trailing shape with `check_event_shape` (`jax_da/_validation.py`), directly or through the map it wraps; never reshape or broadcast a malformed input.
 - States are flat `(..., D)`; leading axes are batch axes; structured layouts are described by `geometry`, not by the array shape.
@@ -99,6 +110,8 @@ Every test protects a claim with an independent oracle; pick from what the exist
 | PDE dynamics | conserved mean (KS), drag decay of mean vorticity (Kolmogorov), flow over `dt` equals two flows over `dt/2` |
 | `StateSpaceModel` | hand Gaussian formulas, exact noiseless alignment, residual laws |
 | `KalmanOracle` | brute-force conditioning of the joint Gaussian built from raw constants (Gaussian and point-mass starts); Selector equals its dense matrix |
+| analysis baselines | raw Gaussian conditioning, analytic rank-one transform, replicated perturbation moments, sequential Kalman answers |
+| local factors | SciPy densities, hand patch gradients, exact partition and conservative footprint checks |
 | presets | documented settings (matrices, networks, noise levels) checked exactly; stationarity and climatology statistics |
 | misuse | `tests/test_fail_loud.py`: one realistic mistake per case, `match=` on the message |
 | parameter learning | jitted gradients of every continuous preset argument vs central finite differences; whole-model gradients vs the scalar route and a hand derivative; maximum likelihood with the oracle |

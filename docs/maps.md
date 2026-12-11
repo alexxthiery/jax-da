@@ -11,6 +11,7 @@ For the Jacobian of any map use `jax.jacfwd(map)`.
 | `Selector(in_dim, indices)`, `Selector.every(in_dim, stride, offset=0)` | `x[indices]` | `indices` (static tuple), `matrix` |
 | `Elementwise(base, kind, degree=3)` | $g(\text{base}(x))$, componentwise $g$ | `base`, `g` |
 | `Function(fn, in_dim, dim)` | `fn(x)` for any JAX function of one state | `fn`; see [function_models.md](function_models.md) |
+| `LocalMap(map, in_dim, indices)` | same scalar-output map on each state patch | `map`, static patch `indices`; see [assimilation.md](assimilation.md) |
 
 Constructors:
 
@@ -23,3 +24,9 @@ Constructors:
 - `arctan`: $g(z) = \arctan z$, which saturates at $\pm\pi/2$.
 
 `Linear` reads its dimensions from the trailing axes of `matrix`, so a model batched by `vmap` keeps them.
+
+`LocalMap` takes a map with output dimension 1 and a tuple of equal-width index tuples, one per sensor.
+The inner map must preserve its leading batch axes, including the patch axis; returning extra outputs or dropping a batch axis raises a shape error.
+For example, `LocalMap(Function(lambda u: u + 0.2 * u**3, 1, 1), 4, ((0,), (2,)))` observes the paper-style cubic sensor at sites 0 and 2.
+Patches may overlap, and a patch may contain several coordinates.
+Numeric parameters belong in the inner map's pytree fields when they must be differentiated; the same closure restriction as `Function` applies.

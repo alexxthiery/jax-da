@@ -16,7 +16,7 @@ import numpy as np
 from jax_da import struct
 from jax import Array
 
-from jax_da._validation import check_event_shape, check_finite, check_positive_int, is_int, per_component, require_map
+from jax_da._validation import check_event_shape, check_finite, check_positive_int, is_int, per_component, real_array, require_map
 
 
 @struct.dataclass
@@ -199,3 +199,83 @@ class Function:
         out = jnp.vectorize(self.fn, signature="(d)->(e)")(x)
         check_event_shape(out, (self.dim,), "fn(x)")
         return out
+
+
+@struct.dataclass
+class LocalMap:
+    """Apply one scalar-output map to each fixed-width state patch.
+
+    Args:
+        map: Map with input dimension equal to the patch width and dim == 1.
+        in_dim: Full state dimension (static).
+        indices: Nonempty tuple of equal-width index tuples, one per output.
+            Patches may overlap; indices within a patch must be distinct.
+
+    Numeric map parameters remain pytree children. Dependencies are explicit,
+    and the local map is reusable directly on patch-sized auxiliary states.
+    """
+
+    map: object
+    in_dim: int = struct.field(pytree_node=False)
+    indices: tuple[tuple[int, ...], ...] = struct.field(pytree_node=False)
+
+    def __post_init__(self):
+        require_map(self.map, "LocalMap map")
+        check_positive_int(self.in_dim, "in_dim")
+        if self.map.dim != 1:
+            raise ValueError("LocalMap map must have dim == 1 (one output per patch)")
+        if not isinstance(self.indices, tuple) or not self.indices:
+            raise ValueError("indices must be a nonempty tuple of patch tuples")
+        for patch in self.indices:
+            if not isinstance(patch, tuple) or len(patch) != self.map.in_dim:
+                raise ValueError(f"indices patches must be tuples of length {self.map.in_dim}")
+            if not all(is_int(i) and 0 <= i < self.in_dim for i in patch):
+                raise ValueError(f"indices must be integers in [0, {self.in_dim})")
+            if len(set(patch)) != len(patch):
+                raise ValueError("indices within each patch must be distinct")
+
+    @property
+    def dim(self):
+        return len(self.indices)
+
+    def __call__(self, x: Array) -> Array:
+        """Map states (..., in_dim) to sensor outputs (..., dim)."""
+        x = real_array(x, "x")
+        check_event_shape(x, (self.in_dim,))
+        patches = x[..., jnp.asarray(self.indices)]
+        output = real_array(self.map(patches), "LocalMap map output")
+        expected = x.shape[:-1] + (self.dim, 1)
+        if output.shape != expected:
+            raise ValueError(f"LocalMap map output must have shape {expected}, got {output.shape}")
+        return output[..., 0]
+
+
+@struct.dataclass
+class _Output:
+    """Select a scalar map output while retaining all numeric map leaves."""
+
+    map: object
+    index: int = struct.field(pytree_node=False)
+
+    @property
+    def in_dim(self):
+        return self.map.in_dim
+
+    @property
+    def dim(self):
+        return 1
+
+    def __call__(self, x):
+        return self.map(x)[..., self.index:self.index + 1]
+
+
+def _local_component(map, index):
+    """Return a conservative footprint and a map accepting only that footprint."""
+    if isinstance(map, Selector):
+        return (map.indices[index],), Selector(1, (0,))
+    if isinstance(map, LocalMap):
+        return map.indices[index], map.map
+    if isinstance(map, Elementwise):
+        indices, base = _local_component(map.base, index)
+        return indices, Elementwise(base, map.kind, map.degree)
+    return tuple(range(map.in_dim)), _Output(map, index)

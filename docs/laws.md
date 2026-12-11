@@ -28,6 +28,12 @@ A law is a probability distribution on $\mathbb{R}^d$: the initial law of a mode
 Heavy-tailed laws use the textbook `scale`; `with_std` builds one whose standard deviation matches a Gaussian, for comparisons at equal spread.
 `GaussianMixture` is Tukey's contaminated Gaussian: each component is $N(\text{loc}, \text{std}^2)$ with probability $1 - p$ and $N(\text{loc}, (k\, \text{std})^2)$ with probability $p$.
 
+Gaussian laws optionally expose `log_prob_parts(x)`, including all density constants.
+Independent errors return one contribution per coordinate; full covariance returns one joint contribution.
+`Additive` exposes these contributions as `log_prob_parts(out, x)` and derives local Gaussian `LikelihoodFactor` records through `.factors`.
+Each record contains a local conditional `law`, `state_indices`, and `observation_indices`; its law accepts only the selected arguments.
+The [local observation specification](assimilation.md#optional-observation-structure) gives exact semantics and supported cases.
+
 ## Conditional laws
 
 A conditional law is the law of an output given a state: a transition $x_t \mid x_{t-1}$ or an observation $y_t \mid x_t$.

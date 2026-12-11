@@ -36,9 +36,15 @@ A preset is a function in `jax_da/problems.py` that returns a `StateSpaceModel` 
 
 ## Tests
 
+For analysis baselines and local likelihood structure, read [docs/assimilation.md](docs/assimilation.md) first.
+Write an independent-oracle acceptance test and observe its failure before adding the implementation.
+Keep analysis functions in `jax_da/filters.py`, model structure in maps and laws, and cycling in the caller.
+Update the specification and README when the supported behavior changes.
+
 ```bash
 python -m pytest            # default suite, in parallel (pytest-xdist)
 python -m pytest -n 0       # serially, for debugging
+python -m pytest -o addopts= -m 'not pde'  # core serial suite without pytest-xdist or Exponax
 python -m pytest -m pde     # Exponax-backed models
 ```
 

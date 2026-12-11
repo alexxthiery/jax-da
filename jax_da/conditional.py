@@ -23,6 +23,37 @@ from jax_da._validation import check_event_shape, check_positive_int, is_concret
 
 
 @struct.dataclass
+class LikelihoodFactor:
+    """An exact conditional likelihood contribution on explicitly selected inputs.
+
+    Attributes:
+        law: Conditional law evaluated on local arguments, not full-state arrays.
+        state_indices: Static tuple selecting the law's state input.
+        observation_indices: Static tuple selecting the law's output.
+
+    Constructed by Additive.factors; no localization policy is stored here.
+    """
+
+    law: object
+    state_indices: tuple[int, ...] = struct.field(pytree_node=False)
+    observation_indices: tuple[int, ...] = struct.field(pytree_node=False)
+
+    def __post_init__(self):
+        from jax_da._validation import is_int
+        from jax_da.protocols import ConditionalLaw
+
+        if not isinstance(self.law, ConditionalLaw):
+            raise ValueError("law must be a conditional law")
+        for name, dimension in (("state_indices", self.law.in_dim),
+                                ("observation_indices", self.law.dim)):
+            indices = getattr(self, name)
+            if not isinstance(indices, tuple) or len(indices) != dimension:
+                raise ValueError(f"{name} must be a tuple of length {dimension}")
+            if not all(is_int(i) and i >= 0 for i in indices) or len(set(indices)) != len(indices):
+                raise ValueError(f"{name} must contain distinct nonnegative integers")
+
+
+@struct.dataclass
 class Additive:
     """``out = map(x) + noise``, or ``out = map(x)`` when ``noise`` is None.
 
@@ -66,6 +97,35 @@ class Additive:
         if self.noise is None:
             raise ValueError("a deterministic map (noise=None) has no density")
         return self.noise.log_prob(out - self.map(x))
+
+    def log_prob_parts(self, out: Array, x: Array) -> Array:
+        """Exact contributions (..., n_parts) when the noise exposes them."""
+        check_event_shape(out, (self.dim,), "out")
+        if not hasattr(self.noise, "log_prob_parts"):
+            raise ValueError("noise does not expose log_prob_parts")
+        return self.noise.log_prob_parts(out - self.map(x))
+
+    @property
+    def factors(self) -> tuple[LikelihoodFactor, ...]:
+        """Exact Gaussian likelihood factors with local laws and static indices.
+
+        Full errors stay joint; independent errors give one factor per output.
+        Known local maps accept patch-sized arguments; opaque maps conservatively
+        depend on the full state. Recomputed on access to retain current parameters.
+        """
+        from jax_da.laws import Gaussian
+        from jax_da.maps import _local_component
+
+        if not isinstance(self.noise, Gaussian):
+            raise ValueError("factors currently require Gaussian noise")
+        if self.noise.scale_tril is not None:
+            return (LikelihoodFactor(self, tuple(range(self.in_dim)), tuple(range(self.dim))),)
+        result = []
+        for i in range(self.dim):
+            footprint, map = _local_component(self.map, i)
+            noise = Gaussian.diagonal(self.noise.std[i:i + 1], loc=self.noise.loc[i:i + 1])
+            result.append(LikelihoodFactor(Additive(map, noise), footprint, (i,)))
+        return tuple(result)
 
 
 @struct.dataclass

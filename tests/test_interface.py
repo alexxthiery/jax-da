@@ -11,6 +11,7 @@ MAPS = {
     "Selector": lambda: jd.Selector.every(6, 2),
     "Elementwise": lambda: jd.Elementwise(jd.Selector.every(6, 2), "arctan"),
     "Function": lambda: jd.Function(lambda x: jnp.tanh(x[:3] * x[3:]), 6, 3),
+    "LocalMap": lambda: jd.LocalMap(jd.Linear(jnp.array([[1., 0.5]])), 6, ((0, 1), (1, 3), (3, 5))),
     "Lorenz63": lambda: jd.Lorenz63(),
     "Lorenz96": lambda: jd.Lorenz96(dim=10),
     "Lorenz96TwoScale": lambda: jd.Lorenz96TwoScale(n_slow=4, n_fast=3),
@@ -41,7 +42,7 @@ CONDITIONAL = {
 
 
 def test_every_public_component_is_covered():
-    public = set(jd.dynamics.__all__) | {"Linear", "Selector", "Elementwise", "Function", "Gaussian", "StudentT",
+    public = set(jd.dynamics.__all__) | {"Linear", "Selector", "Elementwise", "Function", "LocalMap", "Gaussian", "StudentT",
                                           "Cauchy", "Laplace", "GaussianMixture", "PointMass", "Embedded", "History",
                                           "Additive", "Multiplicative", "Poisson", "Precomposed", "Lagged"}
     assert public == set(MAPS) | set(LAWS) | set(CONDITIONAL)

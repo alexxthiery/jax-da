@@ -8,3 +8,7 @@ build/
 .DS_Store
 .coverage
 htmlcov/
+_audits/
+_reviews/
+_audit/
+_review/

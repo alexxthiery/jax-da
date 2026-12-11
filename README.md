@@ -1,9 +1,9 @@
 # jax-da
 
-State-space models, scoring, and oracles for testing data assimilation algorithms in JAX.
+State-space models, scoring, oracles, and standard ensemble analysis baselines in JAX.
 
 jax-da simulates benchmark data assimilation problems, exposes their transition and observation densities, scores ensembles against the truth, and computes exact Kalman answers for linear-Gaussian models.
-It contains no assimilation algorithm: you bring the filter, smoother, or sampler, and jax-da provides the models it runs on and the yardsticks it is measured with.
+Bring your own filter, smoother, or sampler, or use the standard EnKF, ETKF, and LETKF analysis updates in `jax_da.filters`.
 Models trace under `jit` and `vmap`, and `grad` differentiates them in every continuous parameter ([the static exceptions](docs/parameter_learning.md#what-is-static)).
 
 ## Installation
@@ -39,6 +39,41 @@ print(jax_da.metrics.rmse(free_run, traj.states).mean())
 ```
 
 Complete algorithms written against this interface are in [examples/](examples/): a bootstrap particle filter checked against the Kalman oracle, a stochastic EnKF on Lorenz-96, and the same particle filter on a nonlinear model defined by two plain functions ([docs/function_models.md](docs/function_models.md)); the particle filter also runs unchanged on the stochastic volatility and Poisson presets.
+
+## Ensemble analysis baselines
+
+The updates are plain functions: supply a forecast ensemble, one observation, and the model's observation law.
+The caller owns the forecast loop and tuning.
+
+```python
+import jax
+import jax.numpy as jnp
+import jax_da as jd
+
+ssm = jd.problems.lorenz96(dim=8, obs_every=2, n_spinup=100)
+truth = ssm.simulate(jax.random.PRNGKey(0), 1)
+forecast = ssm.sample_transition(
+    jax.random.PRNGKey(2), ssm.sample_initial(jax.random.PRNGKey(1), (12,)))
+
+analysis = jd.filters.etkf(forecast, truth.observations[0], ssm.observation)
+distances = ssm.geometry.distances(ssm.observation.map.indices)
+weights = jd.localization.gaspari_cohn(distances, cutoff=4.0)
+indices, local_weights = jd.localization.compact(weights)
+local_analysis = jd.filters.letkf(
+    forecast, truth.observations[0], ssm.observation, local_weights,
+    observation_indices=indices, inflation=1.05)
+```
+
+All three baselines accept nonlinear additive Gaussian observations and nonzero noise means.
+Inflation multiplies forecast anomalies; its default is 1.
+LETKF weights describe observation influence on each state coordinate and are supplied explicitly.
+LETKF accepts hard neighborhoods, Gaspari-Cohn tapers, or custom weights, in dense or compact form.
+`cutoff` in the built-in tapers means the full support distance.
+Compact neighborhoods limit independent-error local solves to the observations actually used.
+Stochastic EnKF also accepts a positive semidefinite state `covariance_taper` for affine observations; this covariance localization is distinct from LETKF observation weighting.
+Covariance-tapered EnKF uses dense state algebra, and no domain-linear total-cost claim is made for arbitrary models or geometry construction.
+The [specification and acceptance tests](docs/assimilation.md) explain correlated errors, exact optional likelihood factors for local methods, and the boundary between model structure and algorithm choices.
+A complete caller-owned forecast loop is in [examples/letkf_lorenz96.py](examples/letkf_lorenz96.py), tested against a free run with the same initial members and forecast keys.
 
 ## Unified interface
 
@@ -82,7 +117,7 @@ The model is built from three kinds of object, each usable on its own and each d
 
 | Kind | Members | Built-ins | Docs |
 |------|---------|-----------|------|
-| Map $\mathbb{R}^m \to \mathbb{R}^n$ | `in_dim` ($m$), `dim` ($n$), `map(x)` | `Linear` (affine), `Selector`, `Elementwise`, `Function` (any JAX function), and the dynamics below | [docs/maps.md](docs/maps.md) |
+| Map $\mathbb{R}^m \to \mathbb{R}^n$ | `in_dim` ($m$), `dim` ($n$), `map(x)` | `Linear` (affine), `Selector`, `Elementwise`, `Function` (any JAX function), `LocalMap` (scalar patch sensors), and the dynamics below | [docs/maps.md](docs/maps.md) |
 | Law on $\mathbb{R}^d$ | `dim`, `sample`, `log_prob`; most built-ins add `loc`, `cov` | `Gaussian` (isotropic, diagonal, full), `StudentT`, `Cauchy`, `Laplace`, `GaussianMixture`, `PointMass`, `Embedded` (noise on a subspace), `History` | [docs/laws.md](docs/laws.md) |
 | Conditional law | `in_dim`, `dim`, `sample(key, x)`, `log_prob(out, x)`, `mean(x)` | `Additive` ($f(x) + \varepsilon$), `Multiplicative` ($e^{g(x)} \odot \varepsilon$), `Poisson`, `Precomposed`, `Lagged` | [docs/laws.md](docs/laws.md#conditional-laws) |
 

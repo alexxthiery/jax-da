@@ -247,3 +247,305 @@ def test_valid_models_still_work_under_jit_vmap_and_rebuilds():
     assert shapes.geometry == MODEL.geometry
     grad = jax.grad(lambda s: jd.StudentT(3, df=4.0, scale=s).log_prob(jnp.ones(3)))(0.7)
     assert bool(jnp.isfinite(grad))
+
+
+@pytest.mark.parametrize("name", ["enkf", "etkf", "letkf"])
+@pytest.mark.parametrize("argument, value, message", [
+    ("forecast", jnp.ones((1, 2)), "forecast.*N >= 2"),
+    ("forecast", jnp.ones(2), "forecast.*shape"),
+    ("forecast", jnp.ones((3, 0)), "forecast.*D >= 1"),
+    ("forecast", jnp.ones((3, 3)), "forecast.*dimension"),
+    ("forecast", jnp.full((3, 2), jnp.nan), "forecast.*finite"),
+    ("forecast", jnp.ones((3, 2), dtype=complex), "forecast.*real"),
+    ("y", jnp.ones((1, 2)), "y.*shape"),
+    ("y", jnp.full(2, jnp.inf), "y.*finite"),
+    ("y", jnp.ones(2, dtype=complex), "y.*real"),
+    ("inflation", 0., "inflation.*positive"),
+    ("inflation", -1., "inflation.*positive"),
+    ("inflation", jnp.nan, "inflation.*finite"),
+    ("inflation", jnp.ones(2), "inflation.*scalar"),
+    ("inflation", 1j, "inflation.*real"),
+    ("inflation", True, "inflation.*real"),
+    ("inflation", "1.0", "inflation.*real"),
+    ("inflation", None, "inflation.*real"),
+])
+def test_analysis_rejects_invalid_arguments(name, argument, value, message):
+    options = dict(forecast=jnp.arange(6.).reshape(3, 2), y=jnp.ones(2),
+                   observation=jd.Additive(jd.Selector(2, (0, 1)), jd.Gaussian.isotropic(2, 0.5)))
+    options[argument] = value
+    if name == "enkf":
+        options["key"] = KEY
+    if name == "letkf":
+        options["localization"] = jnp.ones((2, 2))
+    with pytest.raises(ValueError, match=message):
+        getattr(jd.filters, name)(**options)
+
+
+@pytest.mark.parametrize("observation", [jd.Additive(jd.Selector(2, (0, 1))),
+                                        jd.Additive(jd.Selector(2, (0, 1)), jd.StudentT(2)),
+                                        jd.Poisson(jd.Selector(2, (0, 1)))])
+@pytest.mark.parametrize("name", ["enkf", "etkf", "letkf"])
+def test_analysis_names_the_required_observation_family(name, observation):
+    options = {"key": KEY} if name == "enkf" else {}
+    if name == "letkf":
+        options["localization"] = jnp.ones((2, 2))
+    with pytest.raises(ValueError, match="observation.*Additive.*Gaussian"):
+        getattr(jd.filters, name)(jnp.ones((3, 2)), jnp.ones(2), observation, **options)
+
+
+@pytest.mark.parametrize("weights, message", [(jnp.ones((2, 1)), "localization.*shape"),
+                                             (jnp.full((2, 2), -0.1), "localization.*\\[0, 1\\]"),
+                                             (jnp.full((2, 2), 1.1), "localization.*\\[0, 1\\]"),
+                                             (jnp.full((2, 2), jnp.nan), "localization.*finite"),
+                                             (jnp.ones((2, 2), dtype=complex), "localization.*real")])
+def test_letkf_rejects_invalid_localization(weights, message):
+    obs = jd.Additive(jd.Selector(2, (0, 1)), jd.Gaussian.isotropic(2, 0.5))
+    with pytest.raises(ValueError, match=message):
+        jd.filters.letkf(jnp.ones((3, 2)), jnp.ones(2), obs, weights)
+
+
+@pytest.mark.parametrize("options, message", [
+    ({"in_dim": 0}, "in_dim.*positive integer"),
+    ({"map": lambda x: x}, "LocalMap map.*map"),
+    ({"map": jd.Selector(2, (0, 1))}, "LocalMap map.*dim == 1"),
+    ({"indices": ()}, "indices.*nonempty"),
+    ({"indices": [(0, 1)]}, "indices.*tuple"),
+    ({"indices": ((0,),)}, "indices.*length"),
+    ({"indices": ((0, 3),)}, "indices.*integers"),
+    ({"indices": ((0, True),)}, "indices.*integers"),
+    ({"indices": ((0, 0),)}, "indices.*distinct"),
+])
+def test_local_map_rejects_invalid_structure(options, message):
+    arguments = dict(map=jd.Linear(jnp.array([[1., 0.5]])), in_dim=3, indices=((0, 1), (1, 2)))
+    arguments.update(options)
+    with pytest.raises(ValueError, match=message):
+        jd.LocalMap(**arguments)
+
+
+@pytest.mark.parametrize("options, message", [
+    ({"law": jd.Gaussian.isotropic(1, 1.)}, "law.*conditional"),
+    ({"state_indices": [0]}, "state_indices.*tuple"),
+    ({"observation_indices": ()}, "observation_indices.*length"),
+    ({"state_indices": (-1,)}, "state_indices.*nonnegative"),
+    ({"observation_indices": (True,)}, "observation_indices.*integers"),
+])
+def test_likelihood_factor_rejects_invalid_structure(options, message):
+    arguments = dict(law=jd.Additive(jd.Selector(1, (0,)), jd.Gaussian.isotropic(1, 1.)),
+                     state_indices=(0,), observation_indices=(0,))
+    arguments.update(options)
+    with pytest.raises(ValueError, match=message):
+        jd.LikelihoodFactor(**arguments)
+
+
+def test_optional_factor_capabilities_fail_explicitly_when_unsupported():
+    for noise in (None, jd.StudentT(2)):
+        obs = jd.Additive(jd.Selector(2, (0, 1)), noise)
+        with pytest.raises(ValueError, match="noise.*log_prob_parts"):
+            obs.log_prob_parts(jnp.ones(2), jnp.zeros(2))
+        with pytest.raises(ValueError, match="factors.*Gaussian"):
+            _ = obs.factors
+    obs = jd.Additive(jd.Selector(2, (0, 1)), jd.Gaussian.isotropic(2, 1.))
+    with pytest.raises(ValueError, match="out.shape"):
+        obs.log_prob_parts(jnp.ones(3), jnp.zeros(2))
+    with pytest.raises(ValueError, match="x.shape"):
+        obs.log_prob_parts(jnp.ones(2), jnp.zeros(3))
+    with pytest.raises(ValueError, match="x.shape"):
+        obs.noise.log_prob_parts(jnp.zeros(3))
+
+
+@pytest.mark.parametrize("name", ["enkf", "etkf", "letkf"])
+@pytest.mark.parametrize("bad_prediction", ["unbatched", "nonfinite"])
+def test_analysis_rejects_invalid_observation_predictions(name, bad_prediction):
+    class Unbatched:
+        in_dim = dim = 2
+
+        def __call__(self, x):
+            return jnp.zeros(2)  # ignores the ensemble axis: a realistic custom-map mistake
+
+    map = (Unbatched() if bad_prediction == "unbatched" else
+           jd.Function(lambda x: jnp.full(2, jnp.inf), 2, 2))
+    obs = jd.Additive(map, jd.Gaussian.isotropic(2, 0.5))
+    options = {"key": KEY} if name == "enkf" else {}
+    if name == "letkf":
+        options["localization"] = jnp.ones((2, 2))
+    message = "observation mean.*shape" if bad_prediction == "unbatched" else "observation mean.*finite"
+    with pytest.raises(ValueError, match=message):
+        getattr(jd.filters, name)(jnp.ones((3, 2)), jnp.ones(2), obs, **options)
+
+
+@pytest.mark.parametrize("name", ["enkf", "etkf", "letkf"])
+def test_eager_analysis_detects_invalid_noise_from_a_model_rebuild(name):
+    noise = jd.Gaussian.isotropic(2, 0.5)
+    original_std = noise.std
+    # Optimizer/tree rebuilds deliberately skip constructor checks. A corrupted
+    # noise scale must still be detected before the analysis update.
+    noise = jax.tree.map(lambda value: jnp.full_like(value, jnp.nan)
+                        if value is original_std else value, noise)
+    obs = jd.Additive(jd.Selector(2, (0, 1)), noise)
+    options = {"key": KEY} if name == "enkf" else {}
+    if name == "letkf":
+        options["localization"] = jnp.ones((2, 2))
+    with pytest.raises(ValueError, match="observation.noise.std.*finite"):
+        getattr(jd.filters, name)(jnp.arange(6.).reshape(3, 2), jnp.ones(2), obs, **options)
+
+
+@pytest.mark.parametrize("name", ["hard_cutoff", "gaspari_cohn"])
+@pytest.mark.parametrize("argument, value, message", [
+    ("distances", jnp.array([-1., 0.]), "distances.*nonnegative"),
+    ("distances", jnp.array([jnp.nan]), "distances.*finite"),
+    ("distances", jnp.array([1j]), "distances.*real"),
+    ("cutoff", 0., "cutoff.*positive"),
+    ("cutoff", -1., "cutoff.*positive"),
+    ("cutoff", jnp.inf, "cutoff.*finite"),
+    ("cutoff", jnp.array([1.]), "cutoff.*scalar"),
+    ("cutoff", "1.0", "cutoff.*real"),
+])
+def test_distance_weights_reject_invalid_inputs(name, argument, value, message):
+    options = dict(distances=jnp.array([0., 1.]), cutoff=2.)
+    options[argument] = value
+    with pytest.raises(ValueError, match=message):
+        getattr(jd.localization, name)(**options)
+
+
+@pytest.mark.parametrize("weights, message", [
+    (jnp.ones(2), "weights.*shape"),
+    (jnp.ones((0, 2)), "weights.*positive"),
+    (jnp.ones((2, 0)), "weights.*positive"),
+    (jnp.array([[1.1]]), "weights.*\\[0, 1\\]"),
+    (jnp.array([[-0.1]]), "weights.*\\[0, 1\\]"),
+    (jnp.array([[jnp.inf]]), "weights.*finite"),
+    (jnp.array([[1j]]), "weights.*real"),
+])
+def test_compaction_rejects_invalid_weights(weights, message):
+    with pytest.raises(ValueError, match=message):
+        jd.localization.compact(weights)
+
+
+def test_compaction_is_explicitly_outside_jit():
+    with pytest.raises(ValueError, match="compact.*outside jit"):
+        jax.jit(jd.localization.compact)(jnp.ones((2, 3)))
+
+
+@pytest.mark.parametrize("indices, weights, message", [
+    (jnp.ones((2, 1)), jnp.ones((2, 1)), "observation_indices.*integer"),
+    (jnp.ones((2, 1), dtype=bool), jnp.ones((2, 1)), "observation_indices.*integer"),
+    ("bad", jnp.ones((2, 1)), "observation_indices.*integer"),
+    (jnp.zeros((2, 2), dtype=int), jnp.ones((2, 1)), "observation_indices.*shape"),
+    (jnp.array([[0], [-2]]), jnp.ones((2, 1)), "observation_indices.*valid"),
+    (jnp.array([[0], [2]]), jnp.ones((2, 1)), "observation_indices.*valid"),
+    (jnp.array([[0, 0], [0, 1]]), jnp.ones((2, 2)), "observation_indices.*distinct"),
+    (jnp.array([[0], [-1]]), jnp.ones((2, 1)), "padding.*zero"),
+    (jnp.zeros((2, 0), dtype=int), jnp.ones((2, 0)), "observation_indices.*shape"),
+])
+def test_letkf_rejects_invalid_compact_neighborhoods(indices, weights, message):
+    obs = jd.Additive(jd.Selector(2, (0, 1)), jd.Gaussian.isotropic(2, 0.5))
+    with pytest.raises(ValueError, match=message):
+        jd.filters.letkf(jnp.ones((3, 2)), jnp.ones(2), obs, weights, observation_indices=indices)
+
+
+@pytest.mark.parametrize("taper, message", [
+    (jnp.ones((3, 2)), "covariance_taper.*shape"),
+    (jnp.array([[1., 0.3], [0., 1.]]), "covariance_taper.*symmetric"),
+    (2 * jnp.eye(2), "covariance_taper.*unit diagonal"),
+    (jnp.array([[1., 1.2], [1.2, 1.]]), "covariance_taper.*positive semidefinite"),
+    (jnp.full((2, 2), jnp.nan), "covariance_taper.*finite"),
+    (jnp.eye(2, dtype=complex), "covariance_taper.*real"),
+])
+def test_enkf_rejects_invalid_covariance_tapers(taper, message):
+    obs = jd.Additive(jd.Selector(2, (0, 1)), jd.Gaussian.isotropic(2, 0.5))
+    with pytest.raises(ValueError, match=message):
+        jd.filters.enkf(jnp.ones((3, 2)), jnp.ones(2), obs, KEY, covariance_taper=taper)
+
+
+def test_enkf_covariance_taper_does_not_silently_linearize_nonlinear_observations():
+    obs = jd.Additive(jd.Function(lambda x: x ** 2, 2, 2), jd.Gaussian.isotropic(2, 0.5))
+    with pytest.raises(ValueError, match="covariance_taper.*Linear or Selector"):
+        jd.filters.enkf(jnp.ones((3, 2)), jnp.ones(2), obs, KEY, covariance_taper=jnp.eye(2))
+
+
+@pytest.mark.parametrize("name, call, message", [
+    ("complex covariance", lambda: jd.Gaussian.full(jnp.eye(2, dtype=complex)), "cov.*real"),
+    ("complex likelihood", lambda: jd.Gaussian.isotropic(2, 1.).log_prob_parts(jnp.ones(2, dtype=complex)), "x.*real"),
+])
+def test_readiness_probe_rejects_undefined_or_silently_coerced_inputs(name, call, message):
+    # Each input previously returned NaN, inf, a coerced score, or a cryptic error.
+    with pytest.raises(ValueError, match=message):
+        call()
+
+
+@pytest.mark.parametrize("bad_shape", ["extra output", "lost batch"])
+def test_local_map_checks_actual_output_contract(bad_shape):
+    class BrokenMap:
+        in_dim = dim = 1
+
+        def __call__(self, x):
+            return jnp.concatenate((x, x), axis=-1) if bad_shape == "extra output" else x[0]
+
+    mapping = jd.LocalMap(BrokenMap(), 2, ((0,), (1,)))
+    with pytest.raises(ValueError, match="LocalMap map output.*shape"):
+        mapping(jnp.ones((3, 2)))
+
+
+def test_local_map_rejects_nonfinite_states():
+    mapping = jd.LocalMap(jd.Selector(1, (0,)), 2, ((0,), (1,)))
+    with pytest.raises(ValueError, match="x.*finite"):
+        mapping(jnp.array([jnp.nan, 1.]))
+
+
+@pytest.mark.parametrize("method, value", [("letkf", jnp.nan), ("etkf", -1.)])
+def test_analysis_validates_rebuilt_noise_even_without_active_observations(method, value):
+    noise = jd.Gaussian.isotropic(2, 1.)
+    invalid = jax.tree.map(lambda leaf: jnp.full_like(leaf, value) if leaf is noise.std else leaf, noise)
+    obs = jd.Additive(jd.Selector(2, (0, 1)), invalid)
+    with pytest.raises(ValueError, match="observation.noise.std.*(finite|positive)"):
+        if method == "letkf":
+            jd.filters.letkf(jnp.ones((3, 2)), jnp.zeros(2), obs, jnp.zeros((2, 2)))
+        else:
+            jd.filters.etkf(jnp.ones((3, 2)), jnp.zeros(2), obs)
+
+
+@pytest.mark.parametrize("std", [1j, jnp.array([1j, 1j])])
+def test_gaussian_std_does_not_discard_imaginary_components(std):
+    with pytest.raises(ValueError, match="std.*real"):
+        jd.Gaussian(dim=2, std=std)
+
+
+@pytest.mark.parametrize("factor", [jnp.diag(jnp.array([1., 0.])), -jnp.eye(2)])
+def test_gaussian_cholesky_factor_requires_positive_diagonal(factor):
+    with pytest.raises(ValueError, match="scale_tril.*positive diagonal"):
+        jd.Gaussian(dim=2, scale_tril=factor)
+
+
+def test_analysis_rejects_complex_predictions():
+    obs = jd.Additive(jd.Function(lambda x: x + 1j, 2, 2), jd.Gaussian.isotropic(2, 1.))
+    with pytest.raises(ValueError, match="observation mean.*real"):
+        jd.filters.etkf(jnp.ones((3, 2)), jnp.zeros(2), obs)
+
+
+@pytest.mark.parametrize("field, value, message", [
+    ("loc", jnp.ones(1), "loc.*shape"),
+    ("loc", jnp.full(2, jnp.nan), "loc.*finite"),
+    ("std", jnp.ones(1), "std.*shape"),
+    ("std", jnp.ones(2, dtype=complex), "std.*real"),
+    ("scale_tril", jnp.ones((1, 1)), "scale_tril.*shape"),
+    ("scale_tril", -jnp.eye(2), "scale_tril.*positive"),
+    ("scale_tril", jnp.full((2, 2), jnp.nan), "scale_tril.*finite"),
+    ("scale_tril", jnp.eye(2, dtype=complex), "scale_tril.*real"),
+])
+def test_empty_local_analysis_cannot_hide_corrupted_noise_parameters(field, value, message):
+    noise = jd.Gaussian.full(jnp.eye(2)) if field == "scale_tril" else jd.Gaussian.isotropic(2, 1.)
+    original = getattr(noise, field)
+    noise = jax.tree.map(lambda leaf: value if leaf is original else leaf, noise)
+    obs = jd.Additive(jd.Selector(2, (0, 1)), noise)
+    with pytest.raises(ValueError, match="observation.noise." + message):
+        jd.filters.letkf(jnp.ones((3, 2)), jnp.zeros(2), obs, jnp.zeros((2, 2)))
+
+
+def test_direct_cholesky_factor_cannot_be_complex():
+    with pytest.raises(ValueError, match="scale_tril.*real"):
+        jd.Gaussian(dim=2, scale_tril=jnp.eye(2, dtype=complex))
+
+
+def test_empty_covariance_has_no_gaussian_dimension():
+    with pytest.raises(ValueError, match="cov.*square"):
+        jd.Gaussian.full(jnp.empty((0, 0)))

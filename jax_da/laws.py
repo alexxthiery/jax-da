@@ -30,6 +30,7 @@ from jax_da._validation import (
     check_positive_int,
     is_concrete,
     per_component,
+    real_array,
     require_law,
 )
 
@@ -71,6 +72,9 @@ class Gaussian:
             per_component(self, "std", self.dim)
             check_positive(self.std, "std")
         if self.scale_tril is not None:
+            check_positive_int(self.dim, "dim")
+            if jnp.iscomplexobj(self.scale_tril):
+                raise ValueError("scale_tril must contain real numbers")
             if np.shape(self.scale_tril)[-2:] != (self.dim, self.dim):
                 raise ValueError(f"scale_tril must have trailing shape ({self.dim}, {self.dim}), "
                                  f"got {np.shape(self.scale_tril)}")
@@ -82,28 +86,33 @@ class Gaussian:
                 if np.any(np.triu(factor, 1) != 0):
                     raise ValueError("scale_tril must be lower triangular (a Cholesky factor); "
                                      "build a full-covariance Gaussian with Gaussian.full(cov)")
+                if np.any(np.diagonal(factor, axis1=-2, axis2=-1) <= 0):
+                    raise ValueError("scale_tril must have a positive diagonal")
+            object.__setattr__(self, "scale_tril", real_array(self.scale_tril, "scale_tril"))
         _check_loc(self)
 
     @classmethod
     def isotropic(cls, dim: int, std: float, loc=0.0) -> "Gaussian":
         if np.ndim(std) != 0:
             raise ValueError(f"isotropic std must be a scalar, got shape {np.shape(std)}; use Gaussian.diagonal")
-        return cls(dim=dim, std=jnp.asarray(std, dtype=float), loc=loc)
+        return cls(dim=dim, std=real_array(std, "std"), loc=loc)
 
     @classmethod
     def diagonal(cls, std: Array, loc=0.0) -> "Gaussian":
         if np.ndim(std) != 1:
             raise ValueError(f"diagonal std must be a vector of shape (d,), got shape {np.shape(std)}")
-        std = jnp.asarray(std, dtype=float)
+        std = real_array(std, "std")
         return cls(dim=int(std.shape[0]), std=std, loc=loc)
 
     @classmethod
     def full(cls, cov: Array, loc=0.0) -> "Gaussian":
         raw = jnp.asarray(cov)
+        if jnp.iscomplexobj(raw):
+            raise ValueError("cov must contain real numbers")
         # Round-off asymmetry of a computed covariance (A P A^T + Q) scales with the input precision.
         eps = float(jnp.finfo(raw.dtype).eps) if jnp.issubdtype(raw.dtype, jnp.floating) else 0.0
         cov = raw.astype(float)
-        if cov.ndim != 2 or cov.shape[0] != cov.shape[1]:
+        if cov.ndim != 2 or cov.shape[0] != cov.shape[1] or cov.shape[0] < 1:
             raise ValueError(f"cov must be a square matrix, got shape {cov.shape}")
         if is_concrete(cov):
             c = np.asarray(cov)
@@ -125,15 +134,24 @@ class Gaussian:
         return self.loc + z @ self._lower.T
 
     def log_prob(self, x: Array) -> Array:
+        return self.log_prob_parts(x).sum(-1)
+
+    def log_prob_parts(self, x: Array) -> Array:
+        """Exact contributions (..., dim), or (..., 1) for a full covariance.
+
+        A full covariance is one joint factor, even if currently diagonal.
+        Includes all constants; summing the last axis gives log_prob(x).
+        """
+        x = real_array(x, "x")
         check_event_shape(x, (self.dim,))
-        e = x - self.loc
-        if self.scale_tril is None:
-            std = jnp.broadcast_to(self.std, (self.dim,))
-            return (-0.5 * (e / std) ** 2 - jnp.log(std)).sum(-1) - 0.5 * self.dim * math.log(2 * math.pi)
-        flat = e.reshape(-1, self.dim)
-        white = jax.scipy.linalg.solve_triangular(self._lower, flat.T, lower=True).T.reshape(e.shape)
-        log_det = jnp.log(jnp.abs(jnp.diag(self._lower))).sum()
-        return -0.5 * (white ** 2).sum(-1) - log_det - 0.5 * self.dim * math.log(2 * math.pi)
+        if self.scale_tril is not None:
+            e = x - self.loc
+            flat = e.reshape(-1, self.dim)
+            white = jax.scipy.linalg.solve_triangular(self._lower, flat.T, lower=True).T.reshape(e.shape)
+            log_det = jnp.log(jnp.abs(jnp.diag(self._lower))).sum()
+            return (-0.5 * (white ** 2).sum(-1) - log_det - 0.5 * self.dim * math.log(2 * math.pi))[..., None]
+        std = jnp.broadcast_to(self.std, (self.dim,))
+        return -0.5 * ((x - self.loc) / std) ** 2 - jnp.log(std) - 0.5 * math.log(2 * math.pi)
 
     def variance(self) -> Array:
         if self.scale_tril is None:
