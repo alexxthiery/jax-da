@@ -463,7 +463,113 @@ def test_enkf_covariance_taper_does_not_silently_linearize_nonlinear_observation
         jd.filters.enkf(jnp.ones((3, 2)), jnp.ones(2), obs, KEY, covariance_taper=jnp.eye(2))
 
 
+METRIC_ADDITIONS = {
+    "acc": lambda e, y: metrics.anomaly_correlation(e, y, jnp.zeros(2)),
+    "nis": lambda e, y: metrics.normalized_innovation_squared(e, y, jnp.eye(2)),
+    "variogram": lambda e, y: metrics.variogram_score(e, y),
+    "fair energy": lambda e, y: metrics.energy_score(e, y, fair=True),
+    "average ranks": lambda e, y: metrics.rank_histogram(e, y, tie_method="average"),
+}
+
+
+@pytest.mark.parametrize("name", METRIC_ADDITIONS)
+@pytest.mark.parametrize("ensemble, truth, message", [
+    (jnp.ones((3, 2), dtype=complex), jnp.ones(2), "ensemble.*real"),
+    (jnp.ones((3, 2)), jnp.ones(2, dtype=complex), "truth.*real"),
+    (jnp.full((3, 2), jnp.nan), jnp.ones(2), "ensemble.*finite"),
+    (jnp.ones((3, 2)), jnp.full(2, jnp.inf), "truth.*finite"),
+    (jnp.ones((3, 2)), jnp.ones(3), "matching"),
+    (jnp.ones((0, 2)), jnp.ones(2), "ensemble.*positive"),
+    (jnp.ones((3, 0)), jnp.ones(0), "ensemble.*positive"),
+])
+def test_new_metric_inputs_fail_with_the_argument_named(name, ensemble, truth, message):
+    with pytest.raises(ValueError, match=message):
+        METRIC_ADDITIONS[name](ensemble, truth)
+
+
+@pytest.mark.parametrize("climatology, message", [
+    (jnp.ones(1), "climatology.*shape"),
+    (jnp.full(2, jnp.nan), "climatology.*finite"),
+    (jnp.ones(2, dtype=complex), "climatology.*real"),
+])
+def test_acc_rejects_invalid_climatology(climatology, message):
+    with pytest.raises(ValueError, match=message):
+        metrics.anomaly_correlation(jnp.arange(6.).reshape(3, 2), jnp.ones(2), climatology)
+
+
+@pytest.mark.parametrize("ensemble, truth", [(jnp.zeros((3, 2)), jnp.ones(2)),
+                                            (jnp.ones((3, 2)), jnp.zeros(2))])
+def test_acc_does_not_invent_a_score_for_zero_anomaly_norms(ensemble, truth):
+    with pytest.raises(ValueError, match="undefined.*zero anomaly norm"):
+        metrics.anomaly_correlation(ensemble, truth, jnp.zeros(2))
+
+
+@pytest.mark.parametrize("covariance, message", [
+    (jnp.ones(2), "noise_cov.*shape"),
+    (jnp.array([[1., 0.2], [0., 1.]]), "noise_cov.*symmetric"),
+    (jnp.array([[1., 2.], [2., 1.]]), "noise_cov.*positive semidefinite"),
+    (jnp.full((2, 2), jnp.nan), "noise_cov.*finite"),
+    (jnp.eye(2, dtype=complex), "noise_cov.*real"),
+])
+def test_nis_rejects_invalid_noise_covariance(covariance, message):
+    with pytest.raises(ValueError, match=message):
+        metrics.normalized_innovation_squared(jnp.arange(6.).reshape(3, 2), jnp.ones(2), covariance)
+
+
+def test_nis_does_not_use_a_pseudoinverse_for_a_singular_innovation_covariance():
+    with pytest.raises(ValueError, match="innovation covariance.*positive definite"):
+        metrics.normalized_innovation_squared(jnp.zeros((3, 2)), jnp.ones(2), jnp.zeros((2, 2)))
+
+
+@pytest.mark.parametrize("name", ["nis", "fair energy"])
+def test_covariance_and_fair_scores_require_two_members(name):
+    with pytest.raises(ValueError, match="N >= 2"):
+        METRIC_ADDITIONS[name](jnp.ones((1, 2)), jnp.ones(2))
+
+
+def test_rank_tie_method_is_explicit():
+    with pytest.raises(ValueError, match="tie_method"):
+        metrics.rank_histogram(jnp.ones((3, 2)), jnp.ones(2), tie_method="random")
+
+
+@pytest.mark.parametrize("options, message", [
+    ({"p": 0.}, "p.*positive"),
+    ({"p": -0.5}, "p.*positive"),
+    ({"p": jnp.nan}, "p.*finite"),
+    ({"p": jnp.array([0.5])}, "p.*scalar"),
+    ({"pairs": jnp.array([[0., 1.]])}, "pairs.*integer"),
+    ({"pairs": "bad"}, "pairs.*integer"),
+    ({"pairs": jnp.array([0, 1])}, "pairs.*shape"),
+    ({"pairs": jnp.zeros((0, 2), dtype=int)}, "pairs.*shape"),
+    ({"pairs": jnp.array([[-1, 0]])}, "pairs.*valid"),
+    ({"pairs": jnp.array([[0, 2]])}, "pairs.*valid"),
+    ({"pairs": jnp.array([[0, 0]])}, "pairs.*distinct"),
+    ({"weights": jnp.ones(2)}, "weights.*shape"),
+    ({"weights": jnp.zeros(1)}, "weights.*positive sum"),
+    ({"weights": -jnp.ones(1)}, "weights.*nonnegative"),
+    ({"weights": jnp.array([jnp.inf])}, "weights.*finite"),
+    ({"weights": jnp.ones(1, dtype=complex)}, "weights.*real"),
+])
+def test_variogram_rejects_invalid_exponents_pairs_and_weights(options, message):
+    with pytest.raises(ValueError, match=message):
+        metrics.variogram_score(jnp.arange(6.).reshape(3, 2), jnp.ones(2), **options)
+
+
+def test_variogram_requires_a_spatial_pair():
+    with pytest.raises(ValueError, match="at least two state coordinates"):
+        metrics.variogram_score(jnp.ones((3, 1)), jnp.ones(1))
+
+
 @pytest.mark.parametrize("name, call, message", [
+    ("complex rmse", lambda: metrics.rmse(jnp.ones((3, 2), dtype=complex), jnp.zeros(2)), "ensemble.*real"),
+    ("complex crps", lambda: metrics.crps(jnp.ones((3, 2), dtype=complex), jnp.zeros(2)), "ensemble.*real"),
+    ("empty spread", lambda: metrics.spread(jnp.empty((3, 0))), "positive.*dimensions"),
+    ("zero over zero SSR", lambda: metrics.spread_skill_ratio(jnp.ones((3, 2)), jnp.ones(2)), "undefined.*zero"),
+    ("positive over zero SSR", lambda: metrics.spread_skill_ratio(jnp.array([[0., 0.], [2., 2.]]), jnp.ones(2)), "undefined.*zero"),
+    ("vector coverage level", lambda: metrics.coverage(jnp.ones((3, 2)), jnp.zeros(2), jnp.array([.5, .9])), "level.*scalar"),
+    ("empty Gaussian CRPS", lambda: metrics.crps_gaussian(jnp.empty(0), jnp.empty(0), jnp.empty(0)), "positive.*dimension"),
+    ("truthy fair", lambda: metrics.energy_score(jnp.ones((3, 2)), jnp.zeros(2), fair="yes"), "fair.*bool"),
+    ("NaN normalize", lambda: metrics.normalized_innovation_squared(jnp.ones((3, 2)), jnp.zeros(2), jnp.eye(2), normalize=np.nan), "normalize.*bool"),
     ("complex covariance", lambda: jd.Gaussian.full(jnp.eye(2, dtype=complex)), "cov.*real"),
     ("complex likelihood", lambda: jd.Gaussian.isotropic(2, 1.).log_prob_parts(jnp.ones(2, dtype=complex)), "x.*real"),
 ])
@@ -516,10 +622,22 @@ def test_gaussian_cholesky_factor_requires_positive_diagonal(factor):
         jd.Gaussian(dim=2, scale_tril=factor)
 
 
+@pytest.mark.parametrize("name", ["crps", "energy_score"])
+@pytest.mark.parametrize("flag", ["yes", 1, None, jnp.array(True)])
+def test_fair_flag_is_a_static_boolean(name, flag):
+    with pytest.raises(ValueError, match="fair.*bool"):
+        getattr(metrics, name)(jnp.ones((3, 2)), jnp.zeros(2), fair=flag)
+
+
 def test_analysis_rejects_complex_predictions():
     obs = jd.Additive(jd.Function(lambda x: x + 1j, 2, 2), jd.Gaussian.isotropic(2, 1.))
     with pytest.raises(ValueError, match="observation mean.*real"):
         jd.filters.etkf(jnp.ones((3, 2)), jnp.zeros(2), obs)
+
+
+def test_spread_skill_requires_a_nonempty_scoring_window():
+    with pytest.raises(ValueError, match="spread_skill_ratio.*finite"):
+        metrics.spread_skill_ratio(jnp.empty((0, 3, 2)), jnp.empty((0, 2)))
 
 
 @pytest.mark.parametrize("field, value, message", [

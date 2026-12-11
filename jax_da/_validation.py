@@ -84,6 +84,10 @@ def check_positive(value, name: str) -> None:
             raise ValueError(f"{name} must be positive and finite, got {value}")
 
 
+def check_static_bool(value, name: str) -> None:
+    """Require a boolean algorithm option, closed over or static under jit."""
+    if not isinstance(value, (bool, np.bool_)):
+        raise ValueError(f"{name} must be a bool; under jit use static_argnames or a closure")
 
 
 def is_int(value) -> bool:

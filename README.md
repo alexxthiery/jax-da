@@ -146,7 +146,7 @@ The [benchmark-selection guide](docs/benchmark_selection.md) explains harder for
 
 ## Scoring
 
-`jax_da.metrics`: `rmse`, `spread`, `crps` (standard and fair), `crps_gaussian`, `energy_score`, `coverage`, `spread_skill_ratio`, `rank_histogram`.
+`jax_da.metrics`: `rmse`, `spread`, `crps` and `energy_score` (standard and fair), `crps_gaussian`, `coverage`, `spread_skill_ratio`, `rank_histogram` (including optional tie handling), `anomaly_correlation`, `normalized_innovation_squared`, and `variogram_score` for spatial dependence.
 See [docs/metrics.md](docs/metrics.md).
 
 ## Oracle

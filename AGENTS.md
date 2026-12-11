@@ -115,7 +115,7 @@ Every test protects a claim with an independent oracle; pick from what the exist
 | presets | documented settings (matrices, networks, noise levels) checked exactly; stationarity and climatology statistics |
 | misuse | `tests/test_fail_loud.py`: one realistic mistake per case, `match=` on the message |
 | parameter learning | jitted gradients of every continuous preset argument vs central finite differences; whole-model gradients vs the scalar route and a hand derivative; maximum likelihood with the oracle |
-| metrics | pairwise definitions, closed-form Gaussian CRPS, calibrated and under-dispersed synthetic ensembles |
+| metrics | pairwise definitions, closed-form Gaussian CRPS, calibrated synthetic ensembles, literal innovation covariance solves, explicit anomaly cosines, and dependence controls with identical marginals |
 | end to end | `examples/` particle filter vs the oracle (statistical, over 32 runs) |
 
 Monte Carlo tolerances come from the expected standard error, not from trial and error.

@@ -68,8 +68,9 @@ NumPy builds only static structure: sizes, indices, and matrices drawn from a se
 **Static PDE parameters.** Kuramoto-Sivashinsky and Kolmogorov parameters define an Exponax spectral stepper, so they are static fields and the stepper is cached per configuration.
 The cache is built under `jax.ensure_compile_time_eval`, so a first build inside `jit` cannot leak tracers.
 
-**Explicit scoring conventions.** `spread_skill_ratio` includes the $(N+1)/N$ population calibration correction, and `crps` offers a fair estimator under iid sampling.
-Definitions and finite-ensemble limitations are in [metrics.md](metrics.md).
+**Explicit scoring conventions.** `spread_skill_ratio` includes the $(N+1)/N$ factor; `crps` and `energy_score` offer fair estimators under their iid assumptions.
+ACC requires an external climatology, NIS does not silently regularize singular innovation covariance, and variogram scoring complements marginal scores with selected spatial increments.
+The definitions and finite-ensemble limitations are in [metrics.md](metrics.md).
 
 ## Conventions
 
